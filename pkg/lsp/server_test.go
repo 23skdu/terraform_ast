@@ -233,6 +233,16 @@ func TestLSP_NotificationsAreNeverAnswered(t *testing.T) {
 	require.NotNil(t, resp.Error)
 	assert.Equal(t, -32601, resp.Error.Code)
 	assert.Equal(t, 7, resp.ID)
+
+	// didClose cleans up buffers, cachedAST, and lastChangeAt.
+	server.lastChangeAt.Store("file:///tmp/closed.tf", time.Now())
+	server.HandleRequest(Request{
+		JSONRPC: "2.0",
+		Method:  "textDocument/didClose",
+		Params:  json.RawMessage(`{"textDocument":{"uri":"file:///tmp/closed.tf"}}`),
+	})
+	_, leaked := server.lastChangeAt.Load("file:///tmp/closed.tf")
+	assert.False(t, leaked)
 }
 
 // TestLSP_DidChangeIsHandled covers roadmap #4: initialize advertises Full sync, which obliges

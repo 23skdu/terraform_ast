@@ -1671,12 +1671,12 @@ func TestInspectModuleVersion(t *testing.T) {
 }
 
 func inspectModuleVersion(ctx context.Context, registryTimeout time.Duration, source, version string) (*ast.ModuleInfo, error) {
-	dir, isTemp, err := resolveModuleVersionDir(ctx, registryTimeout, source, version)
+	dir, cleanupDir, err := resolveModuleVersionDir(ctx, registryTimeout, source, version)
 	if err != nil {
 		return nil, err
 	}
-	if isTemp {
-		defer func() { _ = os.RemoveAll(dir) }()
+	if cleanupDir != "" {
+		defer func() { _ = os.RemoveAll(cleanupDir) }()
 	}
 	return ast.Inspect(dir)
 }
@@ -2021,6 +2021,23 @@ func TestRepoRoot(t *testing.T) {
 	require.NoError(t, os.RemoveAll(dir))
 	assert.Empty(t, repoRoot())
 	require.NoError(t, os.Chdir(orig))
+}
+
+func renderDiffOutput(format string, diffReport *diff.DiffReport, findings report.Findings) string {
+	switch format {
+	case "json":
+		return string(report.RenderJSON(diffReport, findings))
+	case "sarif":
+		return string(report.RenderSARIF(diffReport, findings))
+	case "markdown":
+		out := report.RenderMarkdown(diffReport)
+		if len(findings.RecreationHazards) > 0 {
+			out += recreation.FormatHazardsMarkdown(findings.RecreationHazards)
+		}
+		return out
+	default:
+		return report.RenderText(diffReport, findings)
+	}
 }
 
 func TestRenderDiffOutputAllFormats(t *testing.T) {
@@ -2858,14 +2875,48 @@ func TestResolveModuleVersionDir_Submodule(t *testing.T) {
 	_, cleanup := setupMockRegistryServer(t)
 	defer cleanup()
 
-	dir, temporary, err := resolveModuleVersionDir(context.Background(), time.Second, "hashicorp/consul/aws//modules/sub", "1.0.0")
+	dir, cleanupDir, err := resolveModuleVersionDir(context.Background(), time.Second, "hashicorp/consul/aws//modules/sub", "1.0.0")
 	require.NoError(t, err)
-	require.True(t, temporary)
-	defer func() { _ = os.RemoveAll(filepath.Dir(filepath.Dir(dir))) }()
+	require.NotEmpty(t, cleanupDir)
+	defer func() { _ = os.RemoveAll(cleanupDir) }()
 	assert.Equal(t, "sub", filepath.Base(dir))
 	content, err := os.ReadFile(filepath.Join(dir, "main.tf"))
 	require.NoError(t, err)
 	assert.Contains(t, string(content), "sub_var")
+}
+
+func TestExecute_StreamDiff(t *testing.T) {
+	dir := t.TempDir()
+	oldDir := filepath.Join(dir, "old")
+	newDir := filepath.Join(dir, "new")
+	require.NoError(t, os.MkdirAll(oldDir, 0750))
+	require.NoError(t, os.MkdirAll(newDir, 0750))
+	require.NoError(t, os.WriteFile(filepath.Join(oldDir, "main.tf"), []byte(`variable "a" { type = string }`), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(newDir, "main.tf"), []byte(`variable "b" { type = string }`), 0600))
+
+	var stdout, stderr bytes.Buffer
+	code := Execute([]string{"--old", oldDir, "--new", newDir, "--stream", "--exit-code"}, &stdout, &stderr)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stdout.String(), `"Kind":"breaking"`)
+	assert.Contains(t, stdout.String(), `"Kind":"done"`)
+
+	// Safe diff with --stream and --exit-code returns 0
+	stdout.Reset()
+	stderr.Reset()
+	code = Execute([]string{"--old", oldDir, "--new", oldDir, "--stream", "--exit-code"}, &stdout, &stderr)
+	assert.Equal(t, 0, code)
+
+	// Unwritable output file triggers stream write error path
+	var badOut, badErr bytes.Buffer
+	code = Execute([]string{"--old", oldDir, "--new", newDir, "--stream", "--output", dir}, &badOut, &badErr)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, badErr.String(), "Error writing output")
+
+	// Failing stdout triggers enc.Encode error path
+	badErr.Reset()
+	code = Execute([]string{"--old", oldDir, "--new", newDir, "--stream"}, &failingWriter{}, &badErr)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, badErr.String(), "Error writing output")
 }
 
 func TestExecute_ClaimCommand(t *testing.T) {

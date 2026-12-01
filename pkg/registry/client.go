@@ -499,10 +499,6 @@ func validateArchiveURL(downloadURL string) error {
 // error rather than silently truncating the module under analysis.
 const maxArchiveEntryBytes = 10 * 1024 * 1024
 
-func extractTarGz(r io.Reader, destDir string) error {
-	return extractTarGzWithPrefix(r, destDir, "")
-}
-
 func pathWithin(dir, name string) bool {
 	target := filepath.Join(dir, name)
 	return target == dir || strings.HasPrefix(target, dir+string(filepath.Separator))

@@ -219,6 +219,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 		fixPreview         bool
 		fixMode            bool
 		upgradePath        bool
+		streamDiff         bool
 		providerSchemaPath string
 		providerSchemaURL  string
 		cacheDir           string
@@ -273,6 +274,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&fixPreview, "fix-preview", false, "Preview a patch removing wrapper arguments no longer accepted upstream (never edits files)")
 	fs.BoolVar(&fixMode, "fix", false, "Apply fixes in-place to remove wrapper arguments no longer accepted upstream")
 	fs.BoolVar(&upgradePath, "upgrade-path", false, "Analyze each intermediate semantic version between --old-version and --new-version")
+	fs.BoolVar(&streamDiff, "stream", false, "Stream comparison events as NDJSON lines during direct module comparison")
 	fs.StringVar(&providerSchemaPath, "provider-schema", "", "Optional path to terraform providers schema -json file for dynamic ForceNew recreation detection")
 	fs.StringVar(&providerSchemaURL, "provider-schema-url", "", "Optional HTTP(S) URL to a terraform providers schema -json document for dynamic ForceNew recreation detection")
 	fs.StringVar(&cacheDir, "cache-dir", "", "Optional path to directory for persistent L2 AST caching")
@@ -507,7 +509,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 			_, _ = fmt.Fprintln(stderr, "Error: --blast-radius is only available in wrapper audit mode")
 			return 2
 		}
-		code := runCompareMode(ctx, registryTimeout, oldPath, newPath, oldVersion, newVersion, format, outputFile, checkRecreation, enforceExit1, upgradePath, policyConfig, regoPolicy, verbose, dynamicRegistry, svgBefore, svgAfter, svgTransition, stdout, stderr)
+		code := runCompareMode(ctx, registryTimeout, oldPath, newPath, oldVersion, newVersion, format, outputFile, checkRecreation, enforceExit1, upgradePath, streamDiff, policyConfig, regoPolicy, verbose, dynamicRegistry, svgBefore, svgAfter, svgTransition, stdout, stderr)
 		return runPostHooks(code, postHookCommands, stdout, stderr)
 	}
 
@@ -1049,7 +1051,7 @@ func runWrapperMode(ctx context.Context, registryTimeout time.Duration, wrapperP
 	return 0
 }
 
-func runCompareMode(ctx context.Context, registryTimeout time.Duration, oldPath, newPath, oldVersion, newVersion, format, outputFile string, checkRecreation, enforceExit1, analyzeUpgradePath bool, policyConfig *policy.Policy, regoPolicy *policy.RegoPolicy, verbose bool, dynamicRegistry *recreation.DynamicHazardRegistry, svgBefore, svgAfter, svgTransition string, stdout, stderr io.Writer) int {
+func runCompareMode(ctx context.Context, registryTimeout time.Duration, oldPath, newPath, oldVersion, newVersion, format, outputFile string, checkRecreation, enforceExit1, analyzeUpgradePath, streamDiff bool, policyConfig *policy.Policy, regoPolicy *policy.RegoPolicy, verbose bool, dynamicRegistry *recreation.DynamicHazardRegistry, svgBefore, svgAfter, svgTransition string, stdout, stderr io.Writer) int {
 	vlog := func(format string, a ...any) {
 		if verbose {
 			_, _ = fmt.Fprintf(stderr, "[verbose] "+format+"\\n", a...)
@@ -1277,6 +1279,29 @@ func runCompareMode(ctx context.Context, registryTimeout time.Duration, oldPath,
 		dynamicRegistry, _ = recreation.AutoDiscoverSchemas(newInfo, ast.GetPersistentCacheDir())
 	}
 
+	if streamDiff {
+		var streamReport *diff.DiffReport
+		if err := writeStreamedOutput(outputFile, stdout, func(w io.Writer) error {
+			enc := json.NewEncoder(w)
+			for ev := range diff.CompareStreamContext(ctx, oldInfo, newInfo, oldVersion, newVersion, dynamicRegistry) {
+				if ev.Kind == diff.DiffStreamDone {
+					streamReport = ev.Report
+				}
+				if err := enc.Encode(ev); err != nil {
+					return err
+				}
+			}
+			return nil
+		}); err != nil {
+			_, _ = fmt.Fprintf(stderr, "Error writing output: %v\n", err)
+			return 1
+		}
+		if enforceExit1 && streamReport != nil && !streamReport.CanSafelyUpdate {
+			return 1
+		}
+		return 0
+	}
+
 	vlog("Comparing modules: %s -> %s", oldVersion, newVersion)
 	diffReport := diff.Compare(oldInfo, newInfo, oldVersion, newVersion, dynamicRegistry)
 	// Identify the compared module by the source the user asked for, so reports and SARIF
@@ -1483,24 +1508,6 @@ func renderWrapperOutput(format string, res *wrapper.WrapperCompatibilityReport,
 	}
 }
 
-// renderDiffOutput renders a direct comparison in the requested format.
-func renderDiffOutput(format string, diffReport *diff.DiffReport, findings report.Findings) string {
-	switch format {
-	case "json":
-		return string(report.RenderJSON(diffReport, findings))
-	case "sarif":
-		return string(report.RenderSARIF(diffReport, findings))
-	case "markdown":
-		out := report.RenderMarkdown(diffReport)
-		if len(findings.RecreationHazards) > 0 {
-			out += recreation.FormatHazardsMarkdown(findings.RecreationHazards)
-		}
-		return out
-	default:
-		return report.RenderText(diffReport, findings)
-	}
-}
-
 // comparisonSource returns the user facing identifier of the compared module source.
 func comparisonSource(newPath, oldPath string) string {
 	if trimmed := strings.TrimSpace(newPath); trimmed != "" {
@@ -1560,16 +1567,16 @@ func analyzeUpgradePathVersions(ctx context.Context, registryTimeout time.Durati
 				defer wg.Done()
 				sem <- struct{}{}
 				defer func() { <-sem }()
-				dir, isTemp, err := resolveModuleVersionDir(regCtx, registryTimeout, source, v)
+				dir, cleanupDir, err := resolveModuleVersionDir(regCtx, registryTimeout, source, v)
 				if err != nil {
 					errOnce.Do(func() {
 						firstErr = fmt.Errorf("retrieve intermediate version %s: %w", v, err)
 					})
 					return
 				}
-				if isTemp {
+				if cleanupDir != "" {
 					cleanupMu.Lock()
-					cleanupDirs = append(cleanupDirs, dir)
+					cleanupDirs = append(cleanupDirs, cleanupDir)
 					cleanupMu.Unlock()
 				}
 				intermediateDirs[slot] = dir
@@ -1600,30 +1607,31 @@ func analyzeUpgradePathVersions(ctx context.Context, registryTimeout time.Durati
 	return planner.AnalyzeUpgradePath(snapshots, hazardLookups...)
 }
 
-func resolveModuleVersionDir(ctx context.Context, registryTimeout time.Duration, source, version string) (string, bool, error) {
+func resolveModuleVersionDir(ctx context.Context, registryTimeout time.Duration, source, version string) (string, string, error) {
 	if registry.IsRegistrySource(source) {
 		directory, err := mkdirTemp("", "tfastdiff_upgrade_step_*")
 		if err != nil {
-			return "", false, fmt.Errorf("create temporary module directory: %w", err)
+			return "", "", fmt.Errorf("create temporary module directory: %w", err)
 		}
 		regCtx, cancel := registryContext(ctx, registryTimeout)
 		defer cancel()
 		if err := registryClient(registryTimeout).DownloadModule(regCtx, source, version, directory); err != nil {
 			_ = os.RemoveAll(directory)
-			return "", false, fmt.Errorf("download registry module %s@%s: %w", source, version, err)
+			return "", "", fmt.Errorf("download registry module %s@%s: %w", source, version, err)
 		}
 		// Registry sources may address a module inside the archive with `//subdir`;
 		// intermediate versions must honour it just like wrapper and compare modes.
-		return filepath.Join(directory, registry.SubmodulePath(source)), true, nil
+		// Return the root temp directory separately so cleanup removes the entire archive root.
+		return filepath.Join(directory, registry.SubmodulePath(source)), directory, nil
 	}
 	if isGitURL(source) || isGitRepo(source) {
 		directory, err := gitops.GlobalCache.GetOrExtract(source, version, newCachedDir("tfastdiff_upgrade_step_*"))
 		if err != nil {
-			return "", false, fmt.Errorf("checkout repository version %s: %w", version, err)
+			return "", "", fmt.Errorf("checkout repository version %s: %w", version, err)
 		}
-		return directory, false, nil
+		return directory, "", nil
 	}
-	return "", false, fmt.Errorf("cannot retrieve intermediate version %s from a non-versioned local directory", version)
+	return "", "", fmt.Errorf("cannot retrieve intermediate version %s from a non-versioned local directory", version)
 }
 
 // newCachedDir builds the directory factory handed to the shared repository cache so that

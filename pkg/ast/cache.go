@@ -292,7 +292,9 @@ func cacheModule(path, fingerprint string, info *ModuleInfo) error {
 				_, _ = tmpFile.Write(data)
 				_ = tmpFile.Close()
 				diskFile := filepath.Join(diskDir, fingerprint+".json")
-				_ = os.Rename(tmpName, diskFile)
+				if err := os.Rename(tmpName, diskFile); err != nil {
+					_ = os.Remove(tmpName)
+				}
 			}
 		}
 	}

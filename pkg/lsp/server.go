@@ -262,6 +262,7 @@ func (s *Server) HandleRequest(req Request) (*Response, *Notification) {
 			path := strings.TrimPrefix(params.TextDocument.URI, "file://")
 			s.buffers.Delete(path)
 			s.cachedAST.Delete(path)
+			s.lastChangeAt.Delete(params.TextDocument.URI)
 		}
 		return nil, nil
 

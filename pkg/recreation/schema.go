@@ -16,6 +16,7 @@ import (
 type ProviderSchemas struct {
 	FormatVersion   string                      `json:"format_version"`
 	ProviderSchemas map[string]ProviderSchema   `json:"provider_schemas"`
+	memoMu          sync.Mutex                  `json:"-"`
 	memoizedDesc    map[string]HazardDescriptor `json:"-"`
 }
 
@@ -128,14 +129,6 @@ func (c *schemaCache) put(key string, entry schemaCacheEntry) {
 	}
 }
 
-// resetSchemaCache clears the in-memory schema cache; used by tests for isolation.
-func resetSchemaCache() {
-	schemaCacheInstance.mu.Lock()
-	defer schemaCacheInstance.mu.Unlock()
-	schemaCacheInstance.entries = make(map[string]schemaCacheEntry)
-	schemaCacheInstance.order = nil
-}
-
 // ProviderSchema contains the resource and data source schemas for a provider.
 type ProviderSchema struct {
 	ResourceSchemas map[string]ResourceSchema `json:"resource_schemas"`
@@ -234,6 +227,8 @@ func (ps *ProviderSchemas) ExtractForceNewDescriptors() map[string]HazardDescrip
 	if ps == nil {
 		return make(map[string]HazardDescriptor)
 	}
+	ps.memoMu.Lock()
+	defer ps.memoMu.Unlock()
 	if ps.memoizedDesc != nil {
 		return ps.memoizedDesc
 	}
@@ -311,6 +306,7 @@ func extractFromBlock(resName, prefix string, block BlockSchema, descriptors map
 
 // DynamicHazardRegistry stores dynamically loaded provider schema hazards.
 type DynamicHazardRegistry struct {
+	mu      sync.RWMutex
 	hazards map[string]HazardDescriptor
 }
 
@@ -325,7 +321,12 @@ func NewDynamicHazardRegistry(ps *ProviderSchemas) *DynamicHazardRegistry {
 
 // Lookup checks if a variable name corresponds to an immutable attribute in the dynamic registry.
 func (r *DynamicHazardRegistry) Lookup(name string) (HazardDescriptor, bool) {
-	if r == nil || len(r.hazards) == 0 {
+	if r == nil {
+		return HazardDescriptor{}, false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	if len(r.hazards) == 0 {
 		return HazardDescriptor{}, false
 	}
 	if desc, ok := r.hazards[name]; ok {
@@ -353,6 +354,8 @@ func (r *DynamicHazardRegistry) Register(key string, desc HazardDescriptor) {
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.hazards == nil {
 		r.hazards = make(map[string]HazardDescriptor)
 	}
@@ -364,7 +367,12 @@ func (r *DynamicHazardRegistry) MergeDescriptors(descriptors map[string]HazardDe
 	if r == nil {
 		return
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.hazards == nil {
+		r.hazards = make(map[string]HazardDescriptor)
+	}
 	for k, v := range descriptors {
-		r.Register(k, v)
+		r.hazards[k] = v
 	}
 }

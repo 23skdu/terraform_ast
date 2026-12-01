@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -407,6 +408,19 @@ func TestModuleCacheEvictsOldestEntryBeyondCapacity(t *testing.T) {
 	_, evicted := moduleCache.entries[oldest]
 	assert.True(t, evicted, "the oldest key is also the newest entry by overwrite order")
 	moduleCache.Unlock()
+
+	// Rename failure (destination is a non-empty directory) must not leak cache-tmp-* files.
+	diskDir := t.TempDir()
+	SetPersistentCacheDir(diskDir)
+	defer SetPersistentCacheDir("")
+	conflictDir := filepath.Join(diskDir, "fp-conflict.json")
+	require.NoError(t, os.MkdirAll(filepath.Join(conflictDir, "nested"), 0750))
+	require.NoError(t, cacheModule("conflict-key", "fp-conflict", &ModuleInfo{Path: "conflict"}))
+	entries, err := os.ReadDir(diskDir)
+	require.NoError(t, err)
+	for _, e := range entries {
+		assert.False(t, strings.HasPrefix(e.Name(), "cache-tmp-"), "temp file leaked: %s", e.Name())
+	}
 }
 
 func TestEnrichFromHCLFilesOutputTraversalShapes(t *testing.T) {

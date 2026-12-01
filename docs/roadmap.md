@@ -29,7 +29,7 @@ This roadmap does not re-track it.
 
 | ID | Pri | Remaining item | Status |
 | :--- | :---: | :--- | :--- |
-| — | — | No tracked items remain open | L3 and L4 were closed in the final pass; see section 3. |
+| — | — | No tracked items remain open | Pass 12 deep gap analysis (deadcode, memory/resource leaks, race conditions) completed and resolved; see section 4. |
 
 The two large Pass 11 gaps (R1 and R6) are closed; their implementation notes are in
 section 2. The public registry still does not publish provider schemas, so R6 is closed
@@ -110,3 +110,20 @@ tracked here so the proof cannot silently drift from the Go implementation.
 
 The authoritative flag reference is `docs/cli_usage.md`; stale feature claims in `README.md` were
 corrected to match the implemented CLI.
+
+---
+
+## 4. Pass 12 — Deep Gap Analysis (Deadcode, Memory/Resource Leaks, Race Conditions)
+
+A deep audit of all packages uncovered and resolved the following concrete issues:
+
+1. **Deadcode elimination (`deadcode ./...`)**:
+   - Moved test-only unexported helpers (`renderDiffOutput` in `cmd/tfastdiff/main.go`, `resetSchemaCache` in `pkg/recreation/schema.go`, `extractTarGz` in `pkg/registry/client.go`, and `validateDockerfilePolicy`/`validateDockerignorePolicy`/`validateContainerMetadata` in `test/docker/dockerfile.go`) into their respective `*_test.go` files.
+   - Wired `diff.CompareStreamContext` into the CLI via `--stream` (emitting NDJSON `DiffStreamEvent` lines in direct comparison mode), making `CompareStreamContext` and `sendDiffEvent` reachable from `cmd/tfastdiff`.
+2. **Memory & resource leaks**:
+   - **`pkg/lsp/server.go`**: `textDocument/didClose` now deletes `params.TextDocument.URI` from `s.lastChangeAt` in addition to `s.buffers` and `s.cachedAST`, preventing unbounded map growth in long-running LSP daemon sessions.
+   - **`cmd/tfastdiff/main.go`**: `resolveModuleVersionDir` now returns the root `tfastdiff_upgrade_step_*` temporary directory separately from `filepath.Join(directory, submodule)` so `analyzeUpgradePathVersions` removes the entire extracted archive root rather than leaking the parent temp directory on `//subdir` registry modules.
+   - **`pkg/gitops/git.go`**: `RepositoryCache.GetOrExtract` now removes `dir` via `os.RemoveAll(dir)` if `validateSubDirPath(parts.SubDir)` fails.
+   - **`pkg/ast/cache.go`**: `cacheModule` now removes `cache-tmp-*` if `os.Rename(tmpName, diskFile)` fails, preventing temp-file leaks and `ClearPersistentCache()` poisoning.
+3. **Concurrency & race safety**:
+   - **`pkg/recreation/schema.go`**: Protected `ProviderSchemas.memoizedDesc` with `memoMu sync.Mutex` so concurrent `ExtractForceNewDescriptors()` calls on shared cached `*ProviderSchemas` instances (`builtinSchemaCache` / `schemaCacheInstance`) are race-free, and added `sync.RWMutex` to `DynamicHazardRegistry`.

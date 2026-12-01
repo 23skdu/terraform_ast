@@ -13,6 +13,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func resetSchemaCache() {
+	schemaCacheInstance.mu.Lock()
+	defer schemaCacheInstance.mu.Unlock()
+	schemaCacheInstance.entries = make(map[string]schemaCacheEntry)
+	schemaCacheInstance.order = nil
+}
+
 const sampleProviderSchema = `{
   "format_version": "1.0",
   "provider_schemas": {
@@ -278,4 +285,10 @@ func TestDynamicHazardRegistryAndAnalysis(t *testing.T) {
 	rule, found := reg.Lookup("google_compute_instance.vm_1.zone")
 	assert.True(t, found)
 	assert.NotEmpty(t, rule.Impact)
+
+	// Empty DynamicHazardRegistry MergeDescriptors initializes map and supports concurrent reads
+	emptyReg = &DynamicHazardRegistry{}
+	emptyReg.MergeDescriptors(map[string]HazardDescriptor{"k": {Resource: "r"}})
+	_, found = emptyReg.Lookup("k")
+	assert.True(t, found)
 }

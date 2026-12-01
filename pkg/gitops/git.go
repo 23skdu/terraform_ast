@@ -476,6 +476,7 @@ func (c *RepositoryCache) GetOrExtract(repoURLOrPath, refName string, newDir Dir
 		// intentionally treats `//` in a plain path as an ordinary character).
 		if parts.SubDir != "" {
 			if err := validateSubDirPath(parts.SubDir); err != nil {
+				_ = os.RemoveAll(dir)
 				return "", fmt.Errorf("module source %s: %w", repoURLOrPath, err)
 			}
 		}

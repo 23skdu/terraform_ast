@@ -20,6 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func extractTarGz(r io.Reader, destDir string) error {
+	return extractTarGzWithPrefix(r, destDir, "")
+}
+
 func createTestTarGz(t *testing.T, files map[string]string) []byte {
 	var buf bytes.Buffer
 	gw := gzip.NewWriter(&buf)
