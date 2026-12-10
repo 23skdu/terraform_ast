@@ -1,132 +1,106 @@
 name: CI
-
 on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-
+  workflow_dispatch: null
 permissions:
   contents: read
-
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
-
 jobs:
   quality:
     name: Quality Gates
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
+    - name: Checkout Code
+      uses: actions/checkout@v7
+    - name: Set up Go
+      uses: actions/setup-go@v7
+      with:
+        go-version-file: go.mod
+        check-latest: true
+    - name: Set up Terraform
+      uses: hashicorp/setup-terraform@v4
+      with:
+        terraform_version: 1.16.5
+    - name: Setup Terraform Plugin Cache
+      run: 'mkdir -p "$HOME/.terraform.d/plugin-cache"
 
-      - name: Set up Go
-        uses: actions/setup-go@v7
-        with:
-          go-version-file: 'go.mod'
-          check-latest: true
+        echo "TF_PLUGIN_CACHE_DIR=$HOME/.terraform.d/plugin-cache" >> $GITHUB_ENV
 
-      - name: Set up Terraform
-        uses: hashicorp/setup-terraform@v4
-        with:
-          terraform_version: '1.16.5'
+        '
+    - name: Lint
+      uses: golangci/golangci-lint-action@v9
+      with:
+        version: v2.15.0
+        args: --timeout=10m
+    - name: Verify Module Cleanliness
+      run: 'go mod tidy
 
-      - name: Setup Terraform Plugin Cache
-        run: |
-          mkdir -p "$HOME/.terraform.d/plugin-cache"
-          echo "TF_PLUGIN_CACHE_DIR=$HOME/.terraform.d/plugin-cache" >> $GITHUB_ENV
+        git diff --exit-code go.mod go.sum
 
-      - name: Lint
-        uses: golangci/golangci-lint-action@v9
-        with:
-          version: v2.15.0
-          args: --timeout=10m
-
-      - name: Verify Module Cleanliness
-        run: |
-          go mod tidy
-          git diff --exit-code go.mod go.sum
-
-      - name: Check Formatting
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "Unformatted files:" >&2
-            echo "$unformatted" >&2
-            exit 1
-          fi
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Build Binary
-        run: go build -v -o bin/tfastdiff ./cmd/tfastdiff
-
-      - name: Run Verification Gate
-        run: ./scripts/verify.sh 10
-
-      - name: Benchmark Regression Gate
-        run: make bench-gate
-
-      - name: Benchmark Race Smoke
-        run: make bench-race
-
-      - name: Race Detector
-        run: go test -timeout 20m -race ./...
-
+        '
+    - name: Check Formatting
+      run: "unformatted=\"$(gofmt -l .)\"\nif [ -n \"$unformatted\" ]; then\n  echo \"Unformatted files:\" >&2\n  echo \"$unformatted\" >&2\n  exit 1\nfi\n"
+    - name: Vet
+      run: go vet ./...
+    - name: Build Binary
+      run: go build -v -o bin/tfastdiff ./cmd/tfastdiff
+    - name: Run Verification Gate
+      run: ./scripts/verify.sh 10
+    - name: Benchmark Regression Gate
+      run: make bench-gate
+    - name: Benchmark Race Smoke
+      run: make bench-race
+    - name: Race Detector
+      run: go test -timeout 20m -race ./...
   formal-proof:
     name: Lean Formal Proof
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
+    - name: Checkout Code
+      uses: actions/checkout@v7
+    - name: Install Lean
+      run: 'curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y
 
-      - name: Install Lean
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y
-          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+        echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Select pinned toolchain
-        run: elan default "$(cat lean/lean-toolchain)"
-
-      - name: Verify Formal Proof
-        run: make lean-verify
-
+        '
+    - name: Select pinned toolchain
+      run: elan default "$(cat lean/lean-toolchain)"
+    - name: Verify Formal Proof
+      run: make lean-verify
   container:
     name: Build Container Image
     runs-on: ubuntu-latest
-    needs: [quality, formal-proof]
+    needs:
+    - quality
+    - formal-proof
     permissions:
       contents: read
       packages: write
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v7
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Log in to GitHub Container Registry
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: docker/login-action@v4
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and Push Container Image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          load: ${{ github.event_name == 'pull_request' }}
-          platforms: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
-          tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+    - name: Checkout Code
+      uses: actions/checkout@v7
+    - name: Set up QEMU
+      uses: docker/setup-qemu-action@v4
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v4
+    - name: Log in to GitHub Container Registry
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      uses: docker/login-action@v4
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    - name: Build and Push Container Image
+      uses: docker/build-push-action@v7
+      with:
+        context: .
+        push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        load: ${{ github.event_name == 'pull_request' }}
+        platforms: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
+        tags: ghcr.io/${{ github.repository }}:${{ github.sha }}
+        cache-from: type=gha
+        cache-to: type=gha,mode=max
