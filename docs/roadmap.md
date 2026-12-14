@@ -1,5 +1,8 @@
 # Strategic Product Roadmap — Pass 11
 
+This project is released under the [Unlicense](https://unlicense.org).
+
+
 **Scope:** Remaining memory/performance hardening and feature-gap closure for
 `terraform_ast` (`tfastdiff`).
 
