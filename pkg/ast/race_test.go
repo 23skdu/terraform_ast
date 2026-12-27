@@ -19,7 +19,7 @@ func TestModuleCacheAndInspect_ConcurrentStress(t *testing.T) {
 	for i := range dirs {
 		d := filepath.Join(root, fmt.Sprintf("mod-%d", i))
 		require.NoError(t, os.MkdirAll(d, 0o750))
-		require.NoError(t, os.WriteFile(filepath.Join(d, "main.tf"), []byte(fmt.Sprintf(`variable "v_%d" { type = string }`, i)), 0o600))
+		require.NoError(t, os.WriteFile(filepath.Join(d, "main.tf"), fmt.Appendf(nil, `variable "v_%d" { type = string }`, i), 0o600))
 		dirs[i] = d
 	}
 
