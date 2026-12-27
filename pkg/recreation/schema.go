@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -311,10 +312,12 @@ type DynamicHazardRegistry struct {
 }
 
 // NewDynamicHazardRegistry creates a registry from loaded schemas.
+// It copies the extracted descriptor map so mutations via Register or MergeDescriptors
+// never alias or race with ProviderSchemas' memoized map.
 func NewDynamicHazardRegistry(ps *ProviderSchemas) *DynamicHazardRegistry {
 	hazards := make(map[string]HazardDescriptor)
 	if ps != nil {
-		hazards = ps.ExtractForceNewDescriptors()
+		maps.Copy(hazards, ps.ExtractForceNewDescriptors())
 	}
 	return &DynamicHazardRegistry{hazards: hazards}
 }

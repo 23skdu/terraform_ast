@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -66,15 +67,23 @@ func (c *Client) Notify(url string, payload Payload) error {
 	return nil
 }
 
-var defaultClient = NewClient()
+var (
+	defaultClientMu sync.RWMutex
+	defaultClient   = NewClient()
+)
 
 // SetDefaultTimeout reconfigures the package-level client used by Notify. It is
 // called by the CLI so --webhook-timeout actually controls request deadlines.
 func SetDefaultTimeout(timeout time.Duration) {
+	defaultClientMu.Lock()
 	defaultClient = NewClientWithTimeout(timeout)
+	defaultClientMu.Unlock()
 }
 
 // Notify is a package-level convenience using a default client.
 func Notify(url string, payload Payload) error {
-	return defaultClient.Notify(url, payload)
+	defaultClientMu.RLock()
+	c := defaultClient
+	defaultClientMu.RUnlock()
+	return c.Notify(url, payload)
 }

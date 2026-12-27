@@ -11,6 +11,7 @@ require (
 	github.com/open-policy-agent/opa v1.23.3
 	github.com/stretchr/testify v1.12.1
 	github.com/zclconf/go-cty v1.20.1
+	go.uber.org/goleak v1.3.0
 	golang.org/x/mod v0.44.0
 	golang.org/x/sync v0.25.0
 	gopkg.in/yaml.v3 v3.0.1
