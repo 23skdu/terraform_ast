@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	appversion "github.com/23skdu/terraform_ast/internal/version"
 	"github.com/23skdu/terraform_ast/pkg/ast"
 	"github.com/23skdu/terraform_ast/pkg/codemod"
 	"github.com/23skdu/terraform_ast/pkg/registry"
@@ -150,10 +151,10 @@ const (
 	CommandAddMissingInputs = "tfastdiff.addMissingInputs"
 )
 
-// serverVersion is reported to the client as serverInfo.version. It is a compile-time
-// constant because the daemon has no build-stamped version plumbed through yet (roadmap #24);
-// it must not be quoted with a v prefix, which the LSP client displays verbatim.
-const serverVersion = "0.9.0"
+// serverVersion returns the build-stamped version reported to clients as serverInfo.version.
+func serverVersion() string {
+	return appversion.String()
+}
 
 // DefaultDebounceWindow is the default minimum interval between AST inspections triggered by
 // rapid textDocument/didChange notifications for the same document.
@@ -241,7 +242,7 @@ func (s *Server) HandleRequest(req Request) (*Response, *Notification) {
 			},
 			"serverInfo": map[string]interface{}{
 				"name":    "tfastdiff-lsp",
-				"version": serverVersion,
+				"version": serverVersion(),
 			},
 		}
 		if !isRequest {

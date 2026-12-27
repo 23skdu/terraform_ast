@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	appversion "github.com/23skdu/terraform_ast/internal/version"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -70,7 +71,10 @@ func TestValidateDockerfileAndContainerPolicies_Unit(t *testing.T) {
 		User:       "65532:65532",
 		WorkingDir: "/workspace",
 		Entrypoint: []string{"/usr/local/bin/tfastdiff"},
-		Labels:     map[string]string{"org.opencontainers.image.title": "terraform-ast-diff"},
+		Labels: map[string]string{
+			"org.opencontainers.image.title":   "terraform-ast-diff",
+			"org.opencontainers.image.version": appversion.String(),
+		},
 	}
 	require.NoError(t, validateContainerMetadata(validCfg))
 
@@ -89,6 +93,13 @@ func TestValidateDockerfileAndContainerPolicies_Unit(t *testing.T) {
 	badLabel := validCfg
 	badLabel.Labels = map[string]string{}
 	assert.ErrorContains(t, validateContainerMetadata(badLabel), "OCI title label")
+
+	badVersionLabel := validCfg
+	badVersionLabel.Labels = map[string]string{
+		"org.opencontainers.image.title":   "terraform-ast-diff",
+		"org.opencontainers.image.version": "0.0.0-wrong",
+	}
+	assert.ErrorContains(t, validateContainerMetadata(badVersionLabel), "OCI version label")
 }
 
 func TestDeveloperWorkflowManifests(t *testing.T) {
@@ -148,11 +159,16 @@ func TestDockerfile_BuildAndRuntimeSecurity(t *testing.T) {
 	require.NotEmpty(t, inspectData)
 	require.NoError(t, validateContainerMetadata(inspectData[0].Config))
 
-	// 2b. Test Container Execution: --version flag returns 0.9.0 and exit code 0
+	// 2b. Test Container Execution: --version flag and version subcommand emit current version and exit code 0
 	cmdVersion := exec.Command("docker", "run", "--rm", "--read-only", imageTag, "--version")
 	versionOut, err := cmdVersion.CombinedOutput()
 	require.NoError(t, err)
-	assert.Contains(t, string(versionOut), "tfastdiff 0.9.0")
+	assert.Contains(t, string(versionOut), "tfastdiff "+appversion.String())
+
+	cmdVersionSub := exec.Command("docker", "run", "--rm", "--read-only", imageTag, "version")
+	versionSubOut, err := cmdVersionSub.CombinedOutput()
+	require.NoError(t, err)
+	assert.Contains(t, string(versionSubOut), "tfastdiff "+appversion.String())
 
 	// 3. Test Container Execution: --help flag returns usage and expected exit code 2
 	cmdRunHelp := exec.Command("docker", "run", "--rm", imageTag, "--help")
@@ -245,7 +261,8 @@ var requiredDockerfileTokens = []struct {
 	{"org.opencontainers.image.title", "Must include OCI title label"},
 	{"org.opencontainers.image.source", "Must include OCI source label"},
 	{"org.opencontainers.image.licenses", "Must include OCI licenses label"},
-	{`org.opencontainers.image.version="0.9.0"`, "Must include current OCI version label"},
+	{`ARG VERSION=0.10.0`, "Must define default release VERSION build arg"},
+	{`org.opencontainers.image.version="${VERSION}"`, "Must include OCI version label driven by VERSION build arg"},
 }
 
 var requiredDockerignoreExclusions = []string{
@@ -286,6 +303,9 @@ func validateContainerMetadata(cfg containerConfig) error {
 	}
 	if cfg.Labels["org.opencontainers.image.title"] != "terraform-ast-diff" {
 		return fmt.Errorf("missing or invalid OCI title label: %q", cfg.Labels["org.opencontainers.image.title"])
+	}
+	if cfg.Labels["org.opencontainers.image.version"] != appversion.String() {
+		return fmt.Errorf("missing or mismatched OCI version label: got %q, want %q", cfg.Labels["org.opencontainers.image.version"], appversion.String())
 	}
 	return nil
 }

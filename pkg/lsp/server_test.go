@@ -519,8 +519,8 @@ func TestLSP_CodeActionNotificationIsNotAnswered(t *testing.T) {
 }
 
 // TestLSP_ServerInfoVersionIsUnquoted guards the version string: the LSP client displays
-// serverInfo.version verbatim, so a v prefix showed up in the UI. It was also stale at v0.8.0
-// while the documented release line is v0.9.0.
+// serverInfo.version verbatim, so a v prefix must not be included, and it must match the
+// single build-stamped version from internal/version.
 func TestLSP_ServerInfoVersionIsUnquoted(t *testing.T) {
 	server := NewServer(&bytes.Buffer{})
 	resp, _ := server.HandleRequest(Request{JSONRPC: "2.0", ID: 1, Method: "initialize"})
@@ -528,7 +528,7 @@ func TestLSP_ServerInfoVersionIsUnquoted(t *testing.T) {
 	version, _ := info["version"].(string)
 	assert.NotEmpty(t, version)
 	assert.NotContains(t, version, "v", "the LSP client shows the version verbatim: %q", version)
-	assert.Equal(t, serverVersion, version)
+	assert.Equal(t, serverVersion(), version)
 }
 
 // TestLSP_DiagnosticsLineIsNeverNegative covers the invalid position the old code produced when a

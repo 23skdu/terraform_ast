@@ -64,7 +64,7 @@ Audits a local wrapper module (such as a Google GKE or AWS EKS wrapper) against 
 - `--clear-cache`: Clears only cache files matching `<sha256>.json` in the `--cache-dir`.
 - `--registry-timeout <duration>`: Timeout for Terraform Registry operations (default: `2m`).
 - `--verbose`, `-v`: Enable verbose progress and diagnostic logging to stderr.
-- `--version`: Print CLI version (`0.9.0`) and exit.
+- `--version` (or `tfastdiff version`): Print CLI version (`0.10.0`) and exit.
 
 Example policy:
 
@@ -182,7 +182,7 @@ Compares two versions of an upstream module directly:
 - `--clear-cache`: Clears only cache files matching `<sha256>.json` in the `--cache-dir`.
 - `--registry-timeout <duration>`: Timeout for Terraform Registry operations (default: `2m`).
 - `--verbose`, `-v`: Enable verbose progress and diagnostic logging to stderr.
-- `--version`: Print CLI version (`0.9.0`) and exit.
+- `--version` (or `tfastdiff version`): Print CLI version (`0.10.0`) and exit.
 - `--upgrade-path`: Executes the multi-version upgrade plan executor (`pkg/planner`) across intermediate semantic-version Git tags (including monorepo `//subpath`-scoped tags) or Terraform Registry releases between `--old-version` and `--new-version`:
   - Prunes candidate versions to major `.0.0` boundaries and the latest patch of each `MAJOR.MINOR` series (`pruneToSafeHarbor`).
   - Prefetches intermediate versions concurrently using a bounded worker pool (`min(8, GOMAXPROCS)`) under the shared `--registry-timeout` budget.

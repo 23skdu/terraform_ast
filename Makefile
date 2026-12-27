@@ -3,7 +3,7 @@
 
 SHELL := /bin/bash
 
-# Toolchain configuration (prefer Homebrew Go 1.27.4 and local tools, fall back to PATH)
+# Toolchain configuration (prefer Homebrew Go 1.27.5 and local tools, fall back to PATH)
 GO ?= $(shell which /home/linuxbrew/.linuxbrew/bin/go 2>/dev/null || which go)
 GOPATH ?= $(shell $(GO) env GOPATH)
 GOBIN ?= $(GOPATH)/bin
@@ -20,6 +20,9 @@ DOCKER        ?= $(shell which docker 2>/dev/null || echo docker)
 LEAN          ?= $(shell which lean 2>/dev/null || echo $(HOME)/.elan/bin/lean)
 
 BIN := bin/tfastdiff
+VERSION_PKG := github.com/23skdu/terraform_ast/internal/version
+BUILD_VERSION ?=
+VERSION_LDFLAGS := $(if $(BUILD_VERSION),-X $(VERSION_PKG).Version=$(BUILD_VERSION),)
 FUZZ_TIME ?= 10
 VENV := .venv
 VENV_PYTHON := $(VENV)/bin/python3
@@ -29,7 +32,7 @@ BENCH_PKGS := ./pkg/ast/ ./pkg/diff/ ./pkg/recreation/ ./pkg/report/ ./pkg/blast
 BENCH_BASELINE := test/benchmarks/baseline.json
 BENCH_THRESHOLD ?= 10
 
-.PHONY: all help ci release build build-release build-debug build-race clean clean-docker \
+.PHONY: all help ci release version build build-release build-debug build-race clean clean-docker \
 	deps deps-upgrade lint lint-fast lint-fix vet staticcheck deadcode fmt fmt-check \
 	security secure sec-gosec sec-vulncheck sec-audit \
 	perf bench bench-check bench-gate bench-baseline bench-race memprofile cpuprofile test test-short test-all race test-coverage coverage-gate coverage-html test-fuzz \
@@ -47,8 +50,9 @@ help:
 	@echo "  release              Run full CI pipeline and build release binary"
 	@echo ""
 	@echo "Build Targets:"
-	@echo "  build                Compile bin/tfastdiff"
+	@echo "  build                Compile bin/tfastdiff and emit its version"
 	@echo "  build-release        Build release binary with stripped debug symbols (-s -w)"
+	@echo "  version              Print the semantic version emitted by bin/tfastdiff"
 	@echo "  build-debug          Build with optimizations and inlining disabled (-N -l)"
 	@echo "  build-race           Compile all packages with race detector enabled"
 	@echo "  cross-compile        Verify ARM64 cross-compilation (build & vet)"
@@ -115,21 +119,27 @@ ci: fmt-check lint vet build test-coverage race security
 	@echo "=========================================================="
 
 release: ci build-release
-	@echo "=========================================================="
-	@echo " ✓ Release build and verification completed successfully!"
-	@echo "=========================================================="
+	@BIN_VERSION=$$($(BIN) --version | awk '{print $$2}'); \
+	echo "=========================================================="; \
+	echo " ✓ Release v$$BIN_VERSION build and verification completed successfully!"; \
+	echo "=========================================================="
 
 # ==============================================================================
 # Build Targets
 # ==============================================================================
 build:
 	@mkdir -p bin
-	$(GO) build -o $(BIN) ./cmd/tfastdiff
+	$(GO) build $(if $(VERSION_LDFLAGS),-ldflags="$(VERSION_LDFLAGS)",) -o $(BIN) ./cmd/tfastdiff
+	@$(BIN) --version
 
 build-release:
 	@echo "Building release artifacts..."
 	@mkdir -p bin
-	$(GO) build -trimpath -ldflags="-s -w" -o $(BIN) ./cmd/tfastdiff
+	$(GO) build -trimpath -ldflags="-s -w $(VERSION_LDFLAGS)" -o $(BIN) ./cmd/tfastdiff
+	@$(BIN) --version
+
+version: build
+	@$(BIN) --version | awk '{print $$2}'
 
 build-debug:
 	@echo "Building debug artifacts (no inlining, debug symbols)..."
@@ -365,8 +375,10 @@ oracle: build venv
 # ==============================================================================
 # Container Targets
 # ==============================================================================
-docker:
-	$(DOCKER) build -t tfastdiff:latest .
+docker: build
+	@BIN_VERSION=$$($(BIN) --version | awk '{print $$2}'); \
+	echo "Building Docker image for tfastdiff $$BIN_VERSION..."; \
+	$(DOCKER) build --build-arg VERSION="$$BIN_VERSION" -t "tfastdiff:$$BIN_VERSION" -t "tfastdiff:$(IMAGE_TAG)" .
 
 # ==============================================================================
 # Git Hooks

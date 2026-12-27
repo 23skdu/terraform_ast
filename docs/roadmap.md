@@ -1,132 +1,70 @@
-# Strategic Product Roadmap — Pass 11
+# Strategic Product Roadmap — Pass 13+ (v0.10.0+)
 
 This project is released under the [Unlicense](https://unlicense.org).
 
+**Scope:** DevSecOps hardening, verification & coverage depth beyond statement coverage, core engine improvements, and high-value Terraform/OpenTofu platform capabilities for `terraform_ast` (`tfastdiff`).
 
-**Scope:** Remaining memory/performance hardening and feature-gap closure for
-`terraform_ast` (`tfastdiff`).
-
-**Status:** Complete for Pass 11. Bounded fixes, both large Pass 11 gaps (R1 incremental streaming
-and R6 remote schema retrieval), and the formal Lean proof work are implemented and verified.
-Section 1 records that no tracked items remain open; sections 2 and 3 keep the implementation
-notes for auditability.
+**Baseline (`v0.10.0`):** Single-source build-stamped versioning (`internal/version`, `tfastdiff --version`, `tfastdiff version`, LSP `serverInfo.version`, SARIF `tool.driver.version`, Makefile & Docker OCI labels), 100.0% statement coverage across all Go packages, 0 linter/race/vulnerability issues, 31 native Go fuzz targets, and Lean 4 formal proofs for verdict safety.
 
 ---
 
-## 0. Prioritization model
+## 0. Prioritization Model
 
 | Priority | Meaning |
 | :--- | :--- |
-| **P0** | Blocks a quality claim or CI gate; do first. |
-| **P1** | High-impact memory or correctness gap on large repositories. |
-| **P2** | Material feature gap with a clear implementation path. |
-| **P3** | Strategic or lower-urgency work; revisit after P0–P2. |
-
-The existing quality baseline (formatting, `go vet`, `golangci-lint`, 100% statement
-coverage, race detection, and fuzz smoke) is enforced by `scripts/verify.sh` and CI.
-This roadmap does not re-track it.
+| **P0** | Security, supply-chain, or CI-gate gap (DevSecOps blocker); resolve first. |
+| **P1** | High-impact correctness, coverage depth, or reliability improvement. |
+| **P2** | Material functionality or developer-experience enhancement with a clear implementation path. |
+| **P3** | Strategic platform/ecosystem capability; pursue after P0–P2. |
 
 ---
 
-## 1. Remaining work status (gaps re-opened after analysis; now closed)
+## 1. DevSecOps & Supply-Chain Hardening
 
-| ID | Pri | Remaining item | Status |
+| ID | Pri | Area | Gap & Actionable Resolution |
 | :--- | :---: | :--- | :--- |
-| — | — | No tracked items remain open | Pass 12 deep gap analysis (deadcode, memory/resource leaks, race conditions) completed and resolved; see section 4. |
-
-The two large Pass 11 gaps (R1 and R6) are closed; their implementation notes are in
-section 2. The public registry still does not publish provider schemas, so R6 is closed
-against an operator-supplied endpoint rather than a registry API that does not exist.
-
----
-
-## 2. Work completed in the bounded pass
-
-The following gaps were closed and verified with 100% statement coverage:
-
-- **R1:** `diff.CompareStreamContext` now emits each finding as it is produced through a shared
-  `diffSink`; no item slices are accumulated. The terminal `Done` event carries only counters,
-  verdict, safe pin, and address shifts, and cancellation stops the next send without leaking a
-  producer goroutine. The streaming iterator is benchmarked.
-- **R2:** `drift --state --live` rejects empty/null/duplicate-address snapshots, error messages use
-  real newlines, and the legacy golden mode announces that it self-compares.
-- **R3:** topological order is documented and covered for cycles, duplicate edges, unknown endpoints,
-  and empty graphs.
-- **R4:** pre- and post-analysis hooks use explicit phases; a failing post-hook no longer masks a
-  non-zero analysis verdict. Hooks were subsequently extended to the `drift`, `crossplane`,
-  `encrypt`, `decrypt`, and `list-versions` subcommands.
-- **R5:** import blocks are normalized, de-duplicated, and only reported as changed when the file
-  actually changes.
-- **R8:** size-matrix benchmarks for inspect/compare/report and fuzz seeds from real fixtures were
-  added; stale benchmark names in the docs were corrected.
-- **R10:** transform specs are validated; unsupported split specs and ignored `--transform` usage
-  now fail fast with actionable errors.
-- **R11:** webhook delivery is centralized and wired into audit, fix, fix-preview, and upgrade-path
-  runs, with payload assertions and a configurable `--webhook-timeout`.
-
-- **R9:** Crossplane claims can be loaded and compared (`tfastdiff claim`), including composite
-  type, composition selection, resource refs, connection secret wiring, and parameter drift with
-  deterministic JSON output.
-- **R10:** split transforms are now applicable: a spec with `from`, multiple `to` addresses, and a
-  matching `ids` list emits `split.tf` with a non-destroying `removed` block and one `import` block
-  per target. Specs without IDs are rejected with an actionable error.
-- **R12:** `pkg/lock` now uses a kernel advisory `flock` (auto-released on process exit, so no stale
-  locks), writes owner metadata readable with `lock.ReadInfo`, and supports a retry timeout via
-  `--lock-timeout`. Locking is applied to the analysis subcommands as well.
-- **R7:** a remote module source addressing `//subdir` now gets a sparse shallow clone, so unrelated
-  repository directories are never materialised; registry archives are likewise filtered to the
-  requested submodule before extraction. `--upgrade-path` intermediate registry versions honour
-  `//subdir` too. Local directories keep their `//` paths untouched.
-- **R8:** the benchmark gate is now blocking in CI and normalises each run against
-  `BenchmarkGateCalibration`, so a faster or slower runner does not create a false regression. The
-  committed baseline was regenerated with the calibration benchmark included.
-- **R6:** `registry.Client.FetchProviderSchema` retrieves a `terraform providers schema -json`
-  document from an operator-supplied HTTP(S) endpoint through the existing SSRF guard, retry, and
-  cancellation logic, bounded to 32 MiB. `recreation.LoadRemoteProviderSchema` rejects documents
-  without a `provider_schemas` block and stores them in the bounded, expiring on-disk schema cache.
-  The CLI exposes this via `--provider-schema-url`; `--provider-schema` with a Terraform-generated
-  file remains authoritative.
+| **SEC-1** | **P0** | `pkg/encryption` | **Upgrade KDF to Argon2id, authenticate headers as GCM AAD, zeroize key material, and eliminate CLI secret exposure.** `deriveKey` currently uses a custom 1,000-round SHA-256 loop without GCM Additional Authenticated Data (AAD) over `magic+salt+nonce`. Implement versioned envelope `TFENC2` using `golang.org/x/crypto/argon2` (`IDKey`), bind header bytes as AAD, wipe derived keys after `Seal`/`Open`, retain `TFENC1` backward-compatible decryption, and accept passphrases via `--password-file` / env var / stdin instead of command-line flags (preventing `/proc/<pid>/cmdline` leakage). |
+| **SEC-2** | **P0** | `pkg/webhook` | **Add SSRF protection, HMAC-SHA256 payload signing, retries, and concurrency safety.** `pkg/webhook` uses a bare `http.Client` with no IP/metadata SSRF guard (unlike `pkg/registry`), no redirect ceiling, no `X-Tfastdiff-Signature-256` HMAC header for receiver verification, and mutates `defaultClient` in `SetDefaultTimeout` without synchronization. Share the SSRF-hardened dialer from `pkg/registry`, guard `defaultClient` with `sync.RWMutex`, enforce a redirect limit, add optional `--webhook-secret-env` HMAC signing, and retry transient `429`/`5xx` responses with bounded backoff. |
+| **SEC-3** | **P0** | `pkg/hooks` | **Enforce context timeouts and environment isolation for pre/post hooks.** `hooks.Run` invokes `exec.Command` with no `context.Context` or timeout (a hung hook stalls CI indefinitely and ignores `SIGINT`/`SIGTERM`) and passes the full `os.Environ()` (risking secret leakage of `AWS_*`, `GOOGLE_*`, `GITHUB_TOKEN`). Switch to `exec.CommandContext`, add `--hook-timeout`, propagate `ctx` from `signal.NotifyContext`, and add an opt-in `--hook-env-allowlist` (stripping sensitive cloud tokens by default when enabled). |
+| **SEC-4** | **P0** | `.github/workflows/ci.yml`, `Dockerfile` | **Harden CI/CD & container supply chain (SLSA / SBOM / Cosign / digest pinning).** Pin `Dockerfile` base images (`golang:*-alpine@sha256:...`, `gcr.io/distroless/static-debian12:nonroot@sha256:...`) and GitHub Actions in `ci.yml` to immutable commit SHAs (with `# vX` comments for Dependabot). Replace unverified `curl ... elan-init.sh \| sh` in `formal-proof` with a checksum-verified release archive or pinned action. Add `govulncheck`, `deadcode`, `scripts/oracle_verify.py --skip-upstream`, **Trivy/Grype** container vulnerability scanning (fail on `HIGH`/`CRITICAL`), **SPDX SBOM** (`sbom: true`), **SLSA Build Provenance** (`provenance: mode=max`, `actions/attest-build-provenance`), and **Cosign** keyless signing before pushing images to GHCR. |
+| **SEC-5** | **P1** | `Dockerfile`, `Makefile`, CI | **Reproducible release pipeline with signed checksums.** Add `org.opencontainers.image.revision` and `org.opencontainers.image.created` build args to `Dockerfile`, add a tag-triggered release workflow (`v*`) using GoReleaser (cross-compiled `linux`/`darwin`/`windows` `amd64`/`arm64` binaries built with `-trimpath` and stamped via `internal/version.Version`, SHA-256 `checksums.txt`, Cosign signatures, and SPDX SBOMs), and re-enable automated `pull_request` / `push` CI triggers on `main`. |
 
 ---
 
-## 3. Formal verification steps (Lean)
+## 2. Coverage, Fuzzing & Formal Verification Depth
 
-The safety verdict is now also covered by a machine-checked model. The steps below are
-tracked here so the proof cannot silently drift from the Go implementation.
+Statement coverage is enforced at **100.0%** across every package; the next tier targets **semantic, branch, mutation, concurrency, and formal coverage** where statement coverage alone cannot catch defects.
 
-1. **L1 — Model the decision procedure (done).** All Lean files live under `lean/`.
-   `lean/DiffVerdict.lean` mirrors `computeVerdict`, `CanSafelyUpdate`, and the pin source
-   in `recommendSafePin`; the toolchain is pinned in `lean/lean-toolchain` (Lean 4.36.0).
-2. **L2 — Prove the invariants (done).** Thirteen theorems are checked with core Lean only:
-   the exact safety condition, the four-way verdict partition, agreement between
-   verdict and exit-code safety, pin selection and empty-version fallbacks, monotonicity
-   of breaking findings, address-shift suppression, and wrapper count equivalence.
-   See `docs/formalproof.md` for statements and scope.
-3. **L3 — Verify (done).** `make lean-verify` type-checks the proof and fails on any
-   unsolved goal. It stays separate from `make verify` so Go contributors without Lean
-   are not blocked, but CI now installs the pinned toolchain and runs it as a required
-   `Lean Formal Proof` check; the container job waits on that check.
-4. **L4 — Extend the surface (done).** Lean now proves the empty-version pin fallbacks,
-   that true removals do not suppress themselves, that duplicate shifts are idempotent,
-   that suppressed resources are not emitted, and the INV-3 wrapper equivalence when the
-   upstream diff is not a downgrade. `docs/formalproof.md` records each theorem.
-
-The authoritative flag reference is `docs/cli_usage.md`; stale feature claims in `README.md` were
-corrected to match the implemented CLI.
+| ID | Pri | Area | Gap & Actionable Resolution |
+| :--- | :---: | :--- | :--- |
+| **COV-1** | **P1** | `pkg/*` Fuzzing | **Close the 8-package fuzzing gap (31 → 40+ targets).** Add seeded Go fuzz targets for every remaining package that parses or transforms input: `pkg/drift` (`FuzzLoadSnapshot`, `FuzzCompareSnapshots`), `pkg/crossplane` (`FuzzLoadComposition`, `FuzzLoadClaim`), `pkg/encryption` (`FuzzDecryptRoundTrip`), `pkg/hooks` (`FuzzRunPhase`), `pkg/lock` (`FuzzReadInfo`), `pkg/modulegraph` (`FuzzTopologicalOrder`), `pkg/visualize` (`FuzzRenderTransition`), `pkg/webhook` (`FuzzNotifyPayload`), and `pkg/diff` (`FuzzCompareStreamContext` cancellation invariants). |
+| **COV-2** | **P1** | Concurrency & Leaks | **Automated goroutine-leak and parallel `-race` stress tests.** Add `go.uber.org/goleak` verification across `pkg/diff` (`CompareStreamContext` early cancel), `pkg/lsp`, `pkg/blastradius`, `pkg/gitops`, and `cmd/tfastdiff` tests, plus high-contention `-race` tests exercising `recreation.ProviderSchemas.ExtractForceNewDescriptors`, `recreation.DynamicHazardRegistry`, `ast.moduleCache`, `webhook.Notify`/`SetDefaultTimeout`, and `lock.AcquireWithTimeout`. |
+| **COV-3** | **P1** | `pkg/diff`, `pkg/wrapper`, `pkg/policy` | **Branch & mutation testing gate.** Run mutation testing (`gremlins` / `go-mutesting`) on the core decision engines (`pkg/diff`, `pkg/wrapper`, `pkg/policy`, `pkg/semverutil`) to identify surviving mutants (e.g., inverted boundary comparisons `<` vs `<=`, skipped `ForceNew` promotions, or policy precedence edge cases) and lock them with targeted table-driven tests. |
+| **COV-4** | **P1** | `lean/DiffVerdict.lean` | **Extend Lean 4 formal proofs to upgrade-path planning, semver intervals, and policy gates.** Model and prove: (a) `planner.AnalyzeUpgradePath` contiguous safe-harbor selection (`RecommendedVersion` is always the maximal prefix with `TotalBreaking == 0` and never jumps past a breaking or downgrade step), (b) `semverutil.ParseConstraintRange` interval monotonicity and upper-bound narrowing soundness, and (c) `policy.Evaluate` fail-closed override invariance (`len(PolicyViolations) > 0 => exit 1`). |
+| **COV-5** | **P2** | `scripts/oracle_verify.py`, `test/terratest` | **Expand golden and live-module oracle coverage.** Add AzureRM CAF/AKS, OpenTofu (`encryption {}`, `removed { for_each }`, `ephemeral`), and multi-hop `--upgrade-path` assertions to `scripts/oracle_verify.py` and `test/terratest`, plus negative golden tests validating exit codes (`0`, `1`, `2`) across all subcommands (`drift`, `crossplane`, `claim`, `encrypt`/`decrypt`, `--stream`). |
 
 ---
 
-## 4. Pass 12 — Deep Gap Analysis (Deadcode, Memory/Resource Leaks, Race Conditions)
+## 3. Core Functionality Improvements
 
-A deep audit of all packages uncovered and resolved the following concrete issues:
+| ID | Pri | Area | Gap & Actionable Resolution |
+| :--- | :---: | :--- | :--- |
+| **FUNC-1** | **P1** | `pkg/ast`, `pkg/diff` | **Recursive diffing of local nested child modules (`./modules/*`).** `diff.Compare` currently diffs child `module {}` declarations syntactically (`source`, `version`, `count`, `for_each`). When a module refactors an internal submodule (`./modules/iam`), breaking resource shifts or ForceNew edits inside that local submodule are not propagated upward. Add bounded recursive inspection (`--max-depth`) for relative local module calls and surface transitive `AddressShift` / `ResourceForceNew` hazards with full module-path addresses (`module.iam.aws_iam_role.this`). |
+| **FUNC-2** | **P1** | `pkg/eval`, `pkg/blastradius` | **Evaluate consumer `.tfvars` / `*.auto.tfvars` against upstream `validation {}` and `nullable = false`.** Extend `pkg/blastradius` and `pkg/eval` to load consumer variable assignment files (`terraform.tfvars`, `*.auto.tfvars`, `*.tfvars.json`) and evaluate upstream variable `validation { condition = ... }` expressions and `nullable = false` checks statically, turning `WARNING` validation changes into high-confidence consumer `CRITICAL` findings when a consumer value actually fails the new rule. |
+| **FUNC-3** | **P2** | `pkg/codemod` | **Complex-type `--fix` synthesis and automated `--update-pin`.** Currently `--fix` exits with code 2 for non-primitive required inputs (`list`, `set`, `map`, `object`). Synthesize deterministic, HCL-formatted placeholders (`[]`, `{}`, nested object skeletons with `optional()` defaults respected) and add `--update-pin` to automatically bump `version = "..."` or `?ref=...` in wrapper `module {}` blocks when `CanSafelyUpdate == true` (with `--fix-preview` unified diff support). |
+| **FUNC-4** | **P2** | `pkg/lsp` | **IDE Language Server parity (`Incremental Sync`, `hover`, `definition`, live upstream diagnostics).** Upgrade `textDocumentSync` from Full (`1`) to Incremental (`2`), implement `textDocument/hover` (displaying upstream variable types, defaults, deprecation status, and ForceNew warnings), `textDocument/definition` & `documentSymbol`, `workspace/didChangeWatchedFiles` cache invalidation, and asynchronous cached upstream diff diagnostics inside the editor. |
+| **FUNC-5** | **P2** | `pkg/recreation`, `pkg/registry` | **Authenticated private registry & local `tofu`/`terraform` schema discovery.** Support opt-in private registry authentication (`TF_TOKEN_*` and `~/.terraform.d/credentials.tfrc.json`, redacted from logs and never sent across redirect hosts), gzip-compressed `--provider-schema-url` responses, and an opt-in `--discover-provider-schemas` fallback that runs `terraform providers schema -json` (or `tofu`) when `.terraform/` is already initialized. |
+| **FUNC-6** | **P2** | `pkg/ast`, `pkg/diff` | **Cross-file `locals` and `data` ForceNew taint propagation.** `buildForceNewReferenceSets` currently traces direct 1-hop `local.<name>` and `data.<type>.<name>` references into ForceNew attributes. Extend it to a multi-hop fixpoint across chained locals (`local.a -> local.b -> resource.cidr_block`) so multi-stage refactors cannot hide ForceNew churn. |
 
-1. **Deadcode elimination (`deadcode ./...`)**:
-   - Moved test-only unexported helpers (`renderDiffOutput` in `cmd/tfastdiff/main.go`, `resetSchemaCache` in `pkg/recreation/schema.go`, `extractTarGz` in `pkg/registry/client.go`, and `validateDockerfilePolicy`/`validateDockerignorePolicy`/`validateContainerMetadata` in `test/docker/dockerfile.go`) into their respective `*_test.go` files.
-   - Wired `diff.CompareStreamContext` into the CLI via `--stream` (emitting NDJSON `DiffStreamEvent` lines in direct comparison mode), making `CompareStreamContext` and `sendDiffEvent` reachable from `cmd/tfastdiff`.
-2. **Memory & resource leaks**:
-   - **`pkg/lsp/server.go`**: `textDocument/didClose` now deletes `params.TextDocument.URI` from `s.lastChangeAt` in addition to `s.buffers` and `s.cachedAST`, preventing unbounded map growth in long-running LSP daemon sessions.
-   - **`cmd/tfastdiff/main.go`**: `resolveModuleVersionDir` now returns the root `tfastdiff_upgrade_step_*` temporary directory separately from `filepath.Join(directory, submodule)` so `analyzeUpgradePathVersions` removes the entire extracted archive root rather than leaking the parent temp directory on `//subdir` registry modules.
-   - **`pkg/gitops/git.go`**: `RepositoryCache.GetOrExtract` now removes `dir` via `os.RemoveAll(dir)` if `validateSubDirPath(parts.SubDir)` fails.
-   - **`pkg/ast/cache.go`**: `cacheModule` now removes `cache-tmp-*` if `os.Rename(tmpName, diskFile)` fails, preventing temp-file leaks and `ClearPersistentCache()` poisoning.
-3. **Concurrency & race safety**:
-   - **`pkg/recreation/schema.go`**: Protected `ProviderSchemas.memoizedDesc` with `memoMu sync.Mutex` so concurrent `ExtractForceNewDescriptors()` calls on shared cached `*ProviderSchemas` instances (`builtinSchemaCache` / `schemaCacheInstance`) are race-free, and added `sync.RWMutex` to `DynamicHazardRegistry`.
+---
+
+## 4. High-Value Feature Enhancements (Modern IaC & Platform DevOps)
+
+| ID | Pri | Area | Enhancement & Value |
+| :--- | :---: | :--- | :--- |
+| **FEAT-1** | **P1** | `pkg/ast`, `pkg/diff` | **Terraform 1.10+ / 1.11+ `ephemeral` resources & write-only (`*_wo`) attributes.** Parse `ephemeral "<type>" "<name>" {}` blocks, `ephemeral = true` on `variable` and `output` blocks, and write-only attribute version triggers (`*_wo_version`). Flag breaking transitions (`ephemeral: false -> true` breaking consumers storing values in state, non-ephemeral outputs referencing ephemeral values, and write-only version drifts). |
+| **FEAT-2** | **P2** | `pkg/ast`, `pkg/diff` | **Provider lockfile (`.terraform.lock.hcl`) auditing.** Parse `.terraform.lock.hcl` to detect provider version incompatibilities against upgraded upstream `required_providers`, unexpected provider registry source changes, and missing multi-platform `h1:`/`zh:` checksums (catching CI/CD cross-platform breaks and supply-chain tampering early). |
+| **FEAT-3** | **P2** | `pkg/drift`, `pkg/recreation` | **Live Terraform state (`terraform.tfstate`) & Plan JSON v1.2 `moved {}` verification.** Extend `drift` and `golden-plan` verification to directly ingest Terraform state JSON (`version: 4`) and Plan JSON (`format_version: 1.2`) so `tfastdiff` can verify that every synthesized or declared `moved {}` block maps an existing state address cleanly and flag orphaned state instances before `terraform apply`. |
+| **FEAT-4** | **P2** | `pkg/ast`, `pkg/diff` | **Terraform Stacks (`.tfcomponent.hcl`, `.tfdeploy.hcl`) & OpenTofu dynamic `import`/`removed` `for_each`.** Support inspecting Terraform Stacks component/deployment declarations (`component`, `provider`, `deployment` blocks) and OpenTofu dynamic `for_each` inside `import {}` and `removed {}` blocks. |
+| **FEAT-5** | **P2** | GitHub Action & PR UX | **First-class reusable GitHub Action (`action.yml`) & PR comment/Step Summary renderer.** Ship a pinned container-based `action.yml` with `--pr-summary` (emitting collapsible GitHub-flavored Markdown with safety-score badges, remediation patches, and `GITHUB_STEP_SUMMARY` integration) plus native SARIF upload for GitHub Code Scanning. |
+| **FEAT-6** | **P3** | Observability & Governance | **Structured CI telemetry & fleet upgrade reporting.** Add an optional `--metrics-out <path>` JSON summary (inspection duration, L1/L2 cache hit ratio, registry retries, finding severity distribution) and a multi-repo `tfastdiff fleet` aggregator for platform teams tracking wrapper version debt and recreation risk across dozens of repositories. |

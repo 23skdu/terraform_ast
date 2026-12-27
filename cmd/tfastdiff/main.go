@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/23skdu/terraform_ast/internal/goldentest"
+	appversion "github.com/23skdu/terraform_ast/internal/version"
 	"github.com/23skdu/terraform_ast/pkg/ast"
 	"github.com/23skdu/terraform_ast/pkg/blastradius"
 	"github.com/23skdu/terraform_ast/pkg/codemod"
@@ -46,7 +47,6 @@ var (
 	topologicalOrderPath string
 	activeWebhookURLs    []string
 	activeTransformFile  string
-	version              = "0.9.0"
 	osExit               = os.Exit
 	mkdirTemp            = os.MkdirTemp
 	newRegistryClient    = func() *registry.Client {
@@ -159,6 +159,9 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 
 	if len(args) > 0 {
 		switch args[0] {
+		case "version":
+			_, _ = fmt.Fprintf(stdout, "tfastdiff %s\n", appversion.String())
+			return 0
 		case "lsp", "daemon":
 			if stdout == os.Stdout {
 				_ = lsp.RunDaemon()
@@ -307,7 +310,7 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if showVersion {
-		_, _ = fmt.Fprintf(stdout, "tfastdiff %s\n", version)
+		_, _ = fmt.Fprintf(stdout, "tfastdiff %s\n", appversion.String())
 		return 0
 	}
 

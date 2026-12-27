@@ -1,7 +1,7 @@
 # ==============================================================================
 # Build Stage: Secure Multi-Stage Go Builder
 # ==============================================================================
-FROM golang:1.27.4-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 # Install ca-certificates and git for secure Go module retrieval
 RUN apk --no-cache add ca-certificates git
@@ -25,9 +25,10 @@ COPY internal/ internal/
 # - -ldflags="-s -w -extldflags '-static'": Strip symbol tables & debug information
 ARG TARGETOS
 ARG TARGETARCH
+ARG VERSION=0.10.0
 RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH:-amd64} \
     go build -trimpath \
-    -ldflags="-s -w -extldflags '-static'" \
+    -ldflags="-s -w -extldflags '-static' -X github.com/23skdu/terraform_ast/internal/version.Version=${VERSION}" \
     -o /out/tfastdiff ./cmd/tfastdiff
 
 # Ensure strict binary execution permissions
@@ -44,10 +45,12 @@ RUN chmod 0755 /out/tfastdiff
 # - Pre-configured non-root user (UID 65532 / GID 65532)
 FROM gcr.io/distroless/static-debian12:nonroot
 
+ARG VERSION=0.10.0
+
 # Open Containers Initiative (OCI) image metadata labels
 LABEL org.opencontainers.image.title="terraform-ast-diff" \
     org.opencontainers.image.description="AST-level semantic difference engine & wrapper compatibility auditor for Terraform modules" \
-    org.opencontainers.image.version="0.9.0" \
+    org.opencontainers.image.version="${VERSION}" \
     org.opencontainers.image.vendor="23skdu" \
     org.opencontainers.image.source="https://github.com/23skdu/terraform_ast" \
     org.opencontainers.image.licenses="Unlicense"

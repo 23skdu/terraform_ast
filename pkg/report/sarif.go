@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	appversion "github.com/23skdu/terraform_ast/internal/version"
 	"github.com/23skdu/terraform_ast/pkg/blastradius"
 	"github.com/23skdu/terraform_ast/pkg/diff"
 	"github.com/23skdu/terraform_ast/pkg/policy"
@@ -90,7 +91,6 @@ const (
 	sarifSchema = "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json"
 	sarifVer    = "2.1.0"
 	toolName    = "terraform-ast-diff"
-	toolVer     = "0.9.0"
 	toolURI     = "https://github.com/23skdu/terraform_ast"
 
 	ruleBreaking             = "TF-DIFF-BREAKING-CHANGE"
@@ -211,7 +211,7 @@ func buildSARIFLog(results []SARIFResult) SARIFLog {
 				Tool: SARIFTool{
 					Driver: SARIFDriver{
 						Name:           toolName,
-						Version:        toolVer,
+						Version:        appversion.String(),
 						InformationURI: toolURI,
 						Rules:          rules,
 					},

@@ -3743,14 +3743,21 @@ func TestExecute_VersionFlag(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	code := Execute([]string{"--version"}, &stdout, &stderr)
 	assert.Equal(t, 0, code)
-	assert.Contains(t, stdout.String(), "tfastdiff 0.9.0")
+	assert.Contains(t, stdout.String(), "tfastdiff 0.10.0")
 	assert.Empty(t, stderr.String())
 
 	stdout.Reset()
 	stderr.Reset()
 	code = Execute([]string{"-version"}, &stdout, &stderr)
 	assert.Equal(t, 0, code)
-	assert.Contains(t, stdout.String(), "tfastdiff 0.9.0")
+	assert.Contains(t, stdout.String(), "tfastdiff 0.10.0")
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Execute([]string{"version"}, &stdout, &stderr)
+	assert.Equal(t, 0, code)
+	assert.Contains(t, stdout.String(), "tfastdiff 0.10.0")
+	assert.Empty(t, stderr.String())
 }
 
 func TestExecute_VerboseLogging(t *testing.T) {
