@@ -2,6 +2,7 @@
 
 This repository enforces **100% statement coverage in every package** through a multi-tiered
 testing strategy combining:
+
 1. **Exhaustive Unit & Branch Coverage** — every package sits at 100%, gated in CI.
 2. **Native Go Fuzz Targets** — one seeded target per untrusted-input parser, asserting real invariants.
 3. **Terratest Integration Validation** — real `terraform init`/`validate`/`plan` runs on fixtures.
@@ -17,7 +18,7 @@ A single command runs the whole gate:
 
 ## 1. Multi-Tiered Testing Strategy
 
-```
+```text
 +-------------------------------------------------------------+
 |        Fuzz Targets: Untrusted Parser Invariants            |
 |  (ast, blastradius, codemod, registry, semverutil)          |
@@ -56,6 +57,7 @@ A single command runs the whole gate:
 The terratest suite resides in `test/terratest/` and executes using `github.com/gruntwork-io/terratest/modules/terraform`.
 
 ### Realistic Fixtures (`test/fixtures/`)
+
 - `upstream_gke_v1`: Baseline Google GKE upstream module (v29.0.0).
 - `upstream_gke_v2`: Upstream Google GKE module (v30.0.0) containing removed inputs, newly required variables, type modifications, and new features.
 - `gke_wrapper`: Realistic enterprise wrapper module wrapping GKE v1.
@@ -80,7 +82,9 @@ Every reported `DifferenceItem` and `WrapperIssue` carries an evidence-calibrate
 | Warning (`VariableType`, `OutputType`, `OutputValue`) | Base `8` + `Evidence` | `8/10` – `9/10` |
 
 ### Execution
+
 Terratest invokes the native Terraform CLI engine (`terraform init` and `terraform validate`) directly against all 6 module fixtures:
+
 ```go
 opts := &terraform.Options{
     TerraformDir: dir,
@@ -88,6 +92,7 @@ opts := &terraform.Options{
 }
 terraform.InitAndValidate(t, opts)
 ```
+
 This guarantees that all test cases operate on real, syntactically valid Terraform configurations.
 
 ---
@@ -97,6 +102,7 @@ This guarantees that all test cases operate on real, syntactically valid Terrafo
 Golden testing preserves canonical expected results in version-controlled artifact files (`test/golden/`).
 
 ### Canonical Artifacts
+
 | Golden File | Target Verified |
 | :--- | :--- |
 | `gke_upstream_diff.golden.json` | GKE v29 to v30 upstream AST diff (JSON format) |
@@ -109,13 +115,17 @@ Golden testing preserves canonical expected results in version-controlled artifa
 | `eks_wrapper_audit.golden.md` | EKS wrapper compatibility report (Markdown format) |
 
 ### Verification Protocol
+
 Tests serialize actual comparison results and assert byte-for-byte equality against the golden baseline using `report.AssertGoldenMatch`:
+
 ```go
 report.AssertGoldenMatch(t, goldenPath, actualBytes, false)
 ```
 
 ### Updating Golden Files
+
 When updating baseline behavior or schemas, regenerate golden files by running:
+
 ```bash
 UPDATE_GOLDEN=true go test -v ./test/terratest
 ```
@@ -127,6 +137,7 @@ UPDATE_GOLDEN=true go test -v ./test/terratest
 The container test suite in `test/docker/` enforces compliance with cloud security baselines and container hardening best practices:
 
 ### Static DevSecOps Rules (`TestDockerfile_DevSecOpsStaticAnalysis`)
+
 - **Multi-Stage Build**: Asserts separation of compile environment (`builder`) and runtime image.
 - **Supply Chain Integrity**: Validates checksum verification (`go mod verify`).
 - **Binary Hardening**: Asserts static CGO disabling (`CGO_ENABLED=0`), path disclosure prevention (`-trimpath`), and symbol/debug stripping (`-ldflags="-s -w"`).
@@ -136,12 +147,14 @@ The container test suite in `test/docker/` enforces compliance with cloud securi
 - **Context Hygiene**: Validates `.dockerignore` exclusions (`.git`, `test/`, credentials, caches).
 
 ### Dynamic Runtime Security (`TestDockerfile_BuildAndRuntimeSecurity`)
+
 - **Metadata Inspection**: Dynamically inspects built image configuration via `docker inspect` to verify UID/GID, working directory, and entrypoint.
 - **Read-Only Root Filesystem Execution**: Runs analysis with `--read-only` rootfs and `--security-opt no-new-privileges:true`.
 - **Exit Code Enforcement**: Verifies that breaking changes propagate as exit code 1 inside the container runtime.
 - **Attack Surface Neutralization**: Directly confirms that no shell (`/bin/sh` or `/bin/bash`) exists within the container.
 
-Run the container test suite (which executes both unit tests over `test/docker/dockerfile.go` policy validators at 100% statement coverage and dynamic `docker build`/`docker run` container checks):
+Run the container test suite (which executes both unit tests over `test/docker/dockerfile_test.go` policy validators and dynamic `docker build`/`docker run` container checks):
+
 ```bash
 go test -v -cover ./test/docker
 ```
@@ -151,6 +164,7 @@ go test -v -cover ./test/docker
 ## 4.5 Performance Budget Gate (`make perf`)
 
 Benchmark suites across `pkg/ast` (`BenchmarkInspectModule{Small,Medium,Large}`, `BenchmarkInspectSource`), `pkg/diff` (`BenchmarkCompare{Small,Medium,Large}`, `BenchmarkCompareStream`), `pkg/blastradius` (`BenchmarkScanDirectory`), and `pkg/report` (`BenchmarkRenderText{Small,Medium,Large}`, `BenchmarkRenderJSON{Small,Medium,Large}`) provide throughput baselines. Fuzz targets are seeded from inline cases and checked-in real module fixtures under `test/fixtures`; the `FuzzInspect` corpus also contains a real GKE module seed:
+
 ```bash
 make perf
 ```
