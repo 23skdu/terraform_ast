@@ -1,6 +1,7 @@
 package diff
 
 import (
+	"context"
 	"testing"
 
 	"github.com/23skdu/terraform_ast/pkg/ast"
@@ -72,6 +73,59 @@ func FuzzCompare(f *testing.F) {
 		case "SAFE", "WARNINGS_ONLY", "BREAKING_CHANGES", "DOWNGRADE":
 		default:
 			t.Fatalf("unexpected verdict: %s", report.Verdict)
+		}
+	})
+}
+
+func FuzzCompareStreamContext(f *testing.F) {
+	f.Add("v1.0.0", "v2.0.0", "region", "string", "number", true, false)
+	f.Add("v1.0.0", "v1.1.0", "tags", "list(string)", "set(string)", false, false)
+	f.Add("v2.0.0", "v1.0.0", "name", "string", "string", true, true)
+	f.Add("", "", "", "", "", false, false)
+
+	f.Fuzz(func(t *testing.T, oldVer, newVer, varName, oldType, newType string, oldReq, newReq bool) {
+		oldMod := &ast.ModuleInfo{Path: "old", Variables: map[string]ast.VariableDef{}}
+		newMod := &ast.ModuleInfo{Path: "new", Variables: map[string]ast.VariableDef{}}
+		if varName != "" {
+			oldMod.Variables[varName] = ast.VariableDef{Name: varName, Type: oldType, Required: oldReq}
+			newMod.Variables[varName] = ast.VariableDef{Name: varName, Type: newType, Required: newReq}
+		}
+
+		batch := Compare(oldMod, newMod, oldVer, newVer)
+		events, streamed := CollectDiff(CompareStreamContext(context.Background(), oldMod, newMod, oldVer, newVer))
+		if streamed == nil {
+			t.Fatal("expected terminal Done event with non-nil summary report")
+		}
+		if streamed.TotalBreaking != batch.TotalBreaking ||
+			streamed.TotalWarnings != batch.TotalWarnings ||
+			streamed.TotalNewFeatures != batch.TotalNewFeatures ||
+			streamed.Verdict != batch.Verdict ||
+			streamed.CanSafelyUpdate != batch.CanSafelyUpdate ||
+			streamed.SafePinVersion != batch.SafePinVersion {
+			t.Fatalf("streamed summary %+v diverged from batch Compare %+v", streamed, batch)
+		}
+		var bCount, wCount, fCount int
+		for _, ev := range events {
+			switch ev.Kind {
+			case DiffStreamBreaking:
+				bCount++
+			case DiffStreamWarning:
+				wCount++
+			case DiffStreamFeature:
+				fCount++
+			}
+		}
+		if bCount != streamed.TotalBreaking || wCount != streamed.TotalWarnings || fCount != streamed.TotalNewFeatures {
+			t.Fatalf("streamed event counts (%d/%d/%d) != totals (%d/%d/%d)",
+				bCount, wCount, fCount, streamed.TotalBreaking, streamed.TotalWarnings, streamed.TotalNewFeatures)
+		}
+
+		// Pre-cancelled context must close channel without emitting Done.
+		cancelCtx, cancel := context.WithCancel(context.Background())
+		cancel()
+		_, cancelledRep := CollectDiff(CompareStreamContext(cancelCtx, oldMod, newMod, oldVer, newVer))
+		if cancelledRep != nil {
+			t.Fatal("cancelled stream must not emit terminal Done report")
 		}
 	})
 }
