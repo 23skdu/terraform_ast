@@ -11,7 +11,7 @@ upgrade. This document describes the machine-checked model of that decision proc
 | :--- | :--- |
 | Proof language | Lean 4 (toolchain pinned to `4.36.0` in `lean/lean-toolchain`) |
 | Source | `lean/DiffVerdict.lean` — the only Lean source file; all Lean files live under `lean/` |
-| Go counterpart | `pkg/diff/diff.go` (`computeVerdict`, `recommendSafePin`) and `pkg/wrapper` reporting |
+| Go counterpart | `pkg/diff/diff.go` (`computeVerdict`, `recommendSafePin`), `pkg/wrapper`, `pkg/planner` (`AnalyzeUpgradePath`), `pkg/semverutil` (`ParseConstraintRange`), and `pkg/policy` (`Evaluate` + CLI exit gate) |
 | Verification command | `make lean-verify` (does not require the Go toolchain) |
 | Gate status | `make lean-verify` is required in CI (`Lean Formal Proof` job); `make verify` stays runnable locally without Lean |
 
@@ -50,6 +50,15 @@ The extended model also covers three downstream invariants:
   is chosen.
 - The pin fallbacks mirror the ordered branches of `recommendSafePin` when version
   strings are empty.
+- `PlanStep` / `foldPlan` mirror `planner.AnalyzeUpgradePath`, proving that once any
+  transition is unsafe, `RecommendedVersion` freezes permanently and that an all-safe
+  path reaches the final target version.
+- `SemVer` / `verLe` / `VersionInterval` / `inInterval` mirror constraint bounds in
+  `semverutil.ParseConstraintRange`, proving transitivity and monotone subset soundness
+  when narrowing bounds or adding exclusions.
+- `PolicyConfig` / `policyViolationCount` / `cliExitCode` mirror `policy.Evaluate` and
+  the CLI exit gate, proving fail-closed override invariance when any policy violation
+  exists.
 
 ## Proven theorems
 
@@ -68,6 +77,16 @@ The extended model also covers three downstream invariants:
 | `duplicate_shifts_are_idempotent` | duplicating a shift list does not change suppression | Re-computing address shifts cannot hide additional findings. |
 | `suppressed_resource_is_not_emitted` | a resource in the suppression set cannot appear in emitted old-address findings | A renamed/recreated resource is reported once as an `AddressShift`, not twice. |
 | `wrapper_total_breaking_zero_iff_safe` | when upstream is not a downgrade, folded wrapper totals satisfy `totalBreaking = 0 ↔ wrapperUnsafe = false` (INV-3) | Wrapper `--exit-code` cannot approve a pin while upstream breaking findings exist. |
+| `plan_stopped_is_sticky` | once `accSafe = false`, `foldPlan false v steps = (false, v)` | An upgrade path never advances its safe-harbor recommendation past an unsafe transition. |
+| `plan_breaking_head_stops_at_start` | if the first step is unsafe, `foldPlan true start (s :: rest) = (false, start)` | An immediately breaking first step keeps `RecommendedVersion` at `FromVersion`. |
+| `plan_all_safe_iff` | `(foldPlan true start steps).1 = true ↔ steps.all (canSafelyUpdate ·.diff)` | `CanSafelyUpdateAll` holds if and only if every single adjacent step is safe. |
+| `plan_all_safe_reaches_last` | when every step is safe, `RecommendedVersion` equals the final step's `toVer` | A fully safe upgrade path always recommends the target version. |
+| `verLe_trans` | lexicographic `≤` on `SemVer` is transitive | Version interval bounds compose cleanly without ordering anomalies. |
+| `interval_narrowing_subset` | raising `minVer`, lowering `maxVer`, or adding exclusions preserves subset inclusion (`inInterval v rNew → inInterval v rOld`) | Narrowing a provider constraint can never permit previously disallowed versions. |
+| `policy_violation_forces_exit_one` | `v > 0 → cliExitCode enforceExit1 s v = 1` | Policy violations always fail closed with exit code `1`, even when `--exit-code` is off or the diff is otherwise safe. |
+| `enforced_unsafe_forces_exit_one` | `canSafelyUpdate s = false → cliExitCode true s v = 1` | `--exit-code` always rejects an unsafe diff. |
+| `safe_without_violations_exits_zero` | `canSafelyUpdate s = true → cliExitCode enforceExit1 s 0 = 0` | Clean diffs without policy violations never trigger false CI failures. |
+| `policy_block_breaking_sound` | `blockBreaking = true ∧ totalBreaking > 0 → policyViolationCount p s > 0` | Enabling `block_breaking` guarantees a policy violation whenever breaking changes exist. |
 
 All proofs use core Lean only (`cases` plus `simp`); there is no Mathlib dependency,
 so verification does not require a large package download.

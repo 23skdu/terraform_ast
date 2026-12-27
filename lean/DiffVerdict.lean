@@ -181,4 +181,154 @@ theorem wrapper_total_breaking_zero_iff_safe (w : WrapperSummary)
   unfold wrapperUnsafe wrapperTotalBreaking canSafelyUpdate
   cases w.wrapperBreaking <;> cases w.upstream.totalBreaking <;> simp [hNoDowngrade]
 
+/-! ## Upgrade-path contiguous safe-harbor planning (`pkg/planner.AnalyzeUpgradePath`) -/
+
+structure PlanStep where
+  fromVer : String
+  toVer : String
+  diff : DiffSummary
+
+/-- Mirrors the sequential loop in `AnalyzeUpgradePath`: advances `recVer` while every
+    prior step and the current step are safe; once any step fails, both `accSafe` and
+    `recVer` freeze for all remaining steps. -/
+def foldPlan : Bool → String → List PlanStep → Bool × String
+  | accSafe, recVer, [] => (accSafe, recVer)
+  | accSafe, recVer, s :: rest =>
+      if canSafelyUpdate s.diff && accSafe then
+        foldPlan true s.toVer rest
+      else
+        foldPlan false recVer rest
+
+theorem plan_stopped_is_sticky (v : String) (steps : List PlanStep) :
+    foldPlan false v steps = (false, v) := by
+  induction steps with
+  | nil => rfl
+  | cons s rest ih =>
+      simp [foldPlan, ih]
+
+theorem plan_breaking_head_stops_at_start (start : String) (s : PlanStep) (rest : List PlanStep)
+    (hUnsafe : canSafelyUpdate s.diff = false) :
+    foldPlan true start (s :: rest) = (false, start) := by
+  simp [foldPlan, hUnsafe, plan_stopped_is_sticky]
+
+theorem plan_all_safe_iff (start : String) (steps : List PlanStep) :
+    (foldPlan true start steps).1 = true ↔ steps.all (fun s => canSafelyUpdate s.diff) = true := by
+  induction steps generalizing start with
+  | nil => simp [foldPlan]
+  | cons s rest ih =>
+      cases h : canSafelyUpdate s.diff
+      · simp [foldPlan, h, plan_stopped_is_sticky]
+      · simp [foldPlan, h, ih]
+
+theorem plan_all_safe_reaches_last (start : String) (s : PlanStep) (rest : List PlanStep)
+    (hAll : (s :: rest).all (fun st => canSafelyUpdate st.diff) = true) :
+    (foldPlan true start (s :: rest)).2 = ((s :: rest).getLast (List.cons_ne_nil s rest)).toVer := by
+  induction rest generalizing start s with
+  | nil =>
+      simp only [List.all_cons, List.all_nil, Bool.and_true] at hAll
+      simp [foldPlan, hAll]
+  | cons s2 tail ih =>
+      simp only [List.all_cons, Bool.and_eq_true] at hAll
+      have hHead : canSafelyUpdate s.diff = true := hAll.1
+      have hRest : (s2 :: tail).all (fun st => canSafelyUpdate st.diff) = true := by
+        simp [List.all_cons, hAll.2]
+      have hStep : foldPlan true start (s :: s2 :: tail) = foldPlan true s.toVer (s2 :: tail) := by
+        simp [foldPlan, hHead]
+      rw [hStep, List.getLast_cons (List.cons_ne_nil s2 tail)]
+      exact ih s.toVer s2 hRest
+
+/-! ## Semver constraint interval monotonicity (`pkg/semverutil.ParseConstraintRange`) -/
+
+/-- Ordered semantic version triple `(major, minor, patch)`. -/
+structure SemVer where
+  major : Nat
+  minor : Nat
+  patch : Nat
+  deriving DecidableEq, Repr
+
+/-- Lexicographic `≤` on semantic versions. -/
+def verLe (a b : SemVer) : Bool :=
+  a.major < b.major ||
+    (a.major == b.major &&
+      (a.minor < b.minor || (a.minor == b.minor && a.patch ≤ b.patch)))
+
+theorem verLe_trans {a b c : SemVer} (h1 : verLe a b = true) (h2 : verLe b c = true) :
+    verLe a c = true := by
+  unfold verLe at *
+  simp only [Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at *
+  omega
+
+/-- Half-open/closed version interval `[minVer, maxVer]` with explicit exclusion list. -/
+structure VersionInterval where
+  minVer : SemVer
+  maxVer : SemVer
+  excluded : List SemVer
+
+def inInterval (v : SemVer) (r : VersionInterval) : Bool :=
+  verLe r.minVer v && verLe v r.maxVer && !r.excluded.any (fun e => e == v)
+
+/-- Narrowing a constraint interval (raising min, lowering max, or adding exclusions)
+    can only shrink the set of permitted versions (monotone subset soundness). -/
+theorem interval_narrowing_subset (v : SemVer) (rOld rNew : VersionInterval)
+    (hMin : verLe rOld.minVer rNew.minVer = true)
+    (hMax : verLe rNew.maxVer rOld.maxVer = true)
+    (hExcl : ∀ e, e ∈ rOld.excluded → e ∈ rNew.excluded)
+    (hInNew : inInterval v rNew = true) :
+    inInterval v rOld = true := by
+  unfold inInterval at *
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.any_eq_false] at *
+  refine ⟨⟨verLe_trans hMin hInNew.1.1, verLe_trans hInNew.1.2 hMax⟩, ?_⟩
+  intro e he
+  exact hInNew.2 e (hExcl e he)
+
+/-! ## Policy gate fail-closed override invariance (`pkg/policy.Evaluate` + CLI exit code) -/
+
+structure PolicyConfig where
+  blockBreaking : Bool
+  blockWarnings : Bool
+  blockDowngrades : Bool
+  maxBumpRank : Nat
+
+def bumpRank : BumpType → Nat
+  | BumpType.patch => 1
+  | BumpType.minor => 2
+  | BumpType.major => 3
+  | _ => 0
+
+def policyViolationCount (p : PolicyConfig) (s : DiffSummary) : Nat :=
+  (if p.blockBreaking && s.totalBreaking > 0 then 1 else 0) +
+  (if p.blockWarnings && s.totalWarnings > 0 then 1 else 0) +
+  (if p.blockDowngrades && s.isDowngrade then 1 else 0) +
+  (if p.maxBumpRank > 0 && bumpRank s.bump > p.maxBumpRank then 1 else 0)
+
+/-- Mirrors the CLI exit-code gate in `cmd/tfastdiff/main.go`:
+    `if (enforceExit1 && !CanSafelyUpdate) || len(PolicyViolations) > 0 { return 1 }`. -/
+def cliExitCode (enforceExit1 : Bool) (s : DiffSummary) (policyViolations : Nat) : Nat :=
+  if (enforceExit1 && !canSafelyUpdate s) || policyViolations > 0 then 1 else 0
+
+theorem policy_violation_forces_exit_one (enforceExit1 : Bool) (s : DiffSummary)
+    (v : Nat) (hv : v > 0) :
+    cliExitCode enforceExit1 s v = 1 := by
+  unfold cliExitCode
+  simp [hv]
+
+theorem enforced_unsafe_forces_exit_one (s : DiffSummary) (v : Nat)
+    (hUnsafe : canSafelyUpdate s = false) :
+    cliExitCode true s v = 1 := by
+  unfold cliExitCode
+  simp [hUnsafe]
+
+theorem safe_without_violations_exits_zero (enforceExit1 : Bool) (s : DiffSummary)
+    (hSafe : canSafelyUpdate s = true) :
+    cliExitCode enforceExit1 s 0 = 0 := by
+  unfold cliExitCode
+  simp [hSafe]
+
+theorem policy_block_breaking_sound (p : PolicyConfig) (s : DiffSummary)
+    (hBlock : p.blockBreaking = true) (hBreak : s.totalBreaking > 0) :
+    policyViolationCount p s > 0 := by
+  unfold policyViolationCount
+  simp [hBlock, hBreak]
+  omega
+
 end TerraformAstFormal
