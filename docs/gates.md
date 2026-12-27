@@ -3,6 +3,7 @@
 This document details the quality assurance, verification, and accuracy governance architecture of `terraform_ast` (`tfastdiff`).
 
 The system employs two foundational verification gates:
+
 1. **The Pre-Commit & Verification Quality Gate**: An invariant pipeline enforcing code formatting, static security scanning, 100.0% statement coverage, and continuous differential fuzzing before merge.
 2. **The Upgrade Path Accuracy Gate Engine**: An end-to-end empirical verification engine evaluating real-world AWS EKS and Google GKE upstream module releases across random and structured version paths to validate semantic correctness, safe version boundaries, exit codes, and confidence scoring.
 
@@ -237,6 +238,7 @@ The oracle computes an independent safety score $S \in [0.0, 100.0\%]$ for each 
 $$S = \max\left(0.0, 100.0 - 35.0 \cdot N_{\text{breaking}} - \min(25.0, 5.0 \cdot N_{\text{warnings}}) - 15.0 \cdot N_{\text{hazards}}\right)$$
 
 Where the scoring guarantees the following calibration theorems:
+
 1. **Safety Soundness**: $N_{\text{breaking}} = 0 \iff \text{can\_safely\_update} = \text{true} \iff S \ge 70.0\%$.
 2. **Definitive Breaking Penalty**: Any transition with $N_{\text{breaking}} \ge 1$ satisfies $S \le 65.0\% < 70.0\%$.
 3. **Pure Backward Compatibility**: $N_{\text{breaking}} = 0 \land N_{\text{warnings}} = 0 \iff S = 100.0\% \iff \text{verdict} = \text{"SAFE"}$.
@@ -260,4 +262,3 @@ make oracle
   --min-safety 70.0 \
   --output oracle_report.json
 ```
-
