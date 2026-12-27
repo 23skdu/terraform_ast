@@ -35,7 +35,7 @@
 - **Enterprise Policy Governance & Variable Taint Analysis (`pkg/policy`, `pkg/eval`)**: Enforces JSON or official OPA SDK Rego v1 policies (`--policy`, `--rego-policy`) and traces input variable taint paths across `.tf` and `.tf.json` `locals`, resources, data sources, modules, and outputs (`--taint`).
 - **Multi-Step Upgrade-Path Planner (`pkg/planner`)**: Evaluates adjacent Git tags or Registry releases across a major-version jump (`--upgrade-path`) with schema-aware `ForceNew` detection to identify the furthest contiguous safe version.
 - **Language Server Protocol (`pkg/lsp`)**: Built-in JSON-RPC 2.0 language server (`tfastdiff daemon` / `--lsp`) with in-memory buffer overlay diagnostics, hover inspection, and code-action quick fixes.
-- **Enterprise Verification & Test Coverage**: **100.0% statement coverage** across every package, enforced in CI, backed by [Terratest](test/terratest/), [Golden File](test/golden/) regression suites, **31 native Go fuzz targets**, and an [Independent Python Verification Oracle](scripts/oracle_verify.py).
+- **Enterprise Verification & Test Coverage**: **100.0% statement coverage** across every package, enforced in CI, backed by [Terratest](test/terratest/), [Golden File](test/golden/) regression suites, **42 native Go fuzz targets**, `goleak` goroutine-leak checks, **23 Lean 4 formal proofs**, and an [Independent Python Verification Oracle](scripts/oracle_verify.py).
 
 ---
 
@@ -213,11 +213,20 @@ Native Go fuzz targets cover every untrusted-input parser. Each one is seeded, r
 | `FuzzPreviewRemovedInputs` | `pkg/codemod` | Patch generation never modifies the wrapper it inspects |
 | `FuzzUnifiedReplacement` | `pkg/codemod` | Generated patches always carry a valid unified diff header |
 | `FuzzFormatMovedBlocks` | `pkg/codemod` | Generated `moved {}` blocks are syntactically valid |
+| `FuzzLoadComposition` | `pkg/crossplane` | Composition YAML decoding rejects wrong kinds and self-compares with zero drift |
+| `FuzzLoadClaim` | `pkg/crossplane` | Claim YAML decoding rejects wrong kinds and self-compares with zero drift |
 | `FuzzCompare` | `pkg/diff` | AST module comparison preserves verdict soundness and confidence bounds |
+| `FuzzCompareStreamContext` | `pkg/diff` | Streaming diff matches batch `Compare` totals/verdict and stops cleanly on cancellation |
+| `FuzzLoadSnapshot` | `pkg/drift` | State snapshot loader rejects empty/duplicate addresses cleanly |
+| `FuzzCompareSnapshots` | `pkg/drift` | Snapshot diff is deterministic with zero identity drift |
+| `FuzzDecryptRoundTrip` | `pkg/encryption` | AES-GCM round-trip preserves plaintext and rejects tampered ciphertext |
 | `FuzzEvaluateExpression` | `pkg/eval` | HCL expression evaluation never panics |
 | `FuzzParseGitSource` | `pkg/gitops` | Git module source normalizer never panics on malformed URLs or refs |
 | `FuzzResolveSubDir` | `pkg/gitops` | Subdirectory resolution never escapes repository boundaries |
+| `FuzzRunPhase` | `pkg/hooks` | Phase filtering runs only matching hooks and rejects empty commands |
+| `FuzzReadInfo` | `pkg/lock` | Lock metadata reader safely parses or rejects arbitrary bytes |
 | `FuzzLSPServe` | `pkg/lsp` | LSP JSON-RPC framing handles arbitrary payloads safely |
+| `FuzzTopologicalOrder` | `pkg/modulegraph` | Acyclic dependency orders place every dependency strictly before its dependents |
 | `FuzzAnalyzeUpgradePath` | `pkg/planner` | Upgrade path planning preserves contiguous safe-harbor version bounds |
 | `FuzzPolicyDecode` | `pkg/policy` | JSON policy unmarshaling never crashes on malformed policy schemas |
 | `FuzzParseRego` | `pkg/policy` | Rego parser handles arbitrary rules with fail-closed security |
@@ -230,6 +239,8 @@ Native Go fuzz targets cover every untrusted-input parser. Each one is seeded, r
 | `FuzzDetermineBumpType` | `pkg/semverutil` | Bump classification always matches semver ordering |
 | `FuzzSort` | `pkg/semverutil` | Sorting preserves every element and enforces strict weak ordering |
 | `FuzzParseConstraintRange` | `pkg/semverutil` | Constraint range parser handles arbitrary version constraint strings without panic |
+| `FuzzRenderTransition` | `pkg/visualize` | Transition SVG renderer always emits well-formed XML |
+| `FuzzNotifyPayload` | `pkg/webhook` | Webhook payload marshaling round-trips valid JSON cleanly |
 | `FuzzAnalyzeWrapper` | `pkg/wrapper` | Wrapper analysis preserves safety equivalence (`TotalBreaking == 0 <=> Safe`) |
 
 Run a single target:

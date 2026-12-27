@@ -288,6 +288,20 @@ type parsedHCLFile struct {
 	file     *hcl.File
 }
 
+func parseEncryptionBlock(filePath string, block *hcl.Block) EncryptionBlockDef {
+	provider := ""
+	kpContent, _, _ := block.Body.PartialContent(&hcl.BodySchema{
+		Blocks: []hcl.BlockHeaderSchema{{Type: "key_provider", LabelNames: []string{"type", "name"}}},
+	})
+	if kpContent != nil && len(kpContent.Blocks) > 0 {
+		provider = kpContent.Blocks[0].Labels[0]
+	}
+	return EncryptionBlockDef{
+		KeyProvider: provider,
+		Pos:         tfconfig.SourcePos{Filename: filePath, Line: block.DefRange.Start.Line},
+	}
+}
+
 func splitHCLListExpr(raw string) []string {
 	trimmed := strings.TrimSpace(raw)
 	trimmed = strings.TrimPrefix(trimmed, "[")
@@ -661,17 +675,7 @@ func parseAndEnrichModuleWithOverlay(dir string, entries []os.DirEntry, info *Mo
 				}
 
 			case "encryption":
-				provider := ""
-				kpContent, _, _ := block.Body.PartialContent(&hcl.BodySchema{
-					Blocks: []hcl.BlockHeaderSchema{{Type: "key_provider", LabelNames: []string{"type", "name"}}},
-				})
-				if kpContent != nil && len(kpContent.Blocks) > 0 {
-					provider = kpContent.Blocks[0].Labels[0]
-				}
-				info.EncryptionBlocks = append(info.EncryptionBlocks, EncryptionBlockDef{
-					KeyProvider: provider,
-					Pos:         tfconfig.SourcePos{Filename: filePath, Line: block.DefRange.Start.Line},
-				})
+				info.EncryptionBlocks = append(info.EncryptionBlocks, parseEncryptionBlock(filePath, block))
 
 			case "resource", "data":
 				// Capture lifecycle flags and provisioner presence for the resource.
@@ -813,10 +817,15 @@ func parseAndEnrichModuleWithOverlay(dir string, entries []os.DirEntry, info *Mo
 					Blocks: []hcl.BlockHeaderSchema{
 						{Type: "backend", LabelNames: []string{"type"}},
 						{Type: "cloud"},
+						{Type: "encryption"},
 					},
 				})
 				if bcContent != nil {
 					for _, bc := range bcContent.Blocks {
+						if bc.Type == "encryption" {
+							info.EncryptionBlocks = append(info.EncryptionBlocks, parseEncryptionBlock(filePath, bc))
+							continue
+						}
 						bType := bc.Type
 						if len(bc.Labels) > 0 {
 							bType = bc.Labels[0]

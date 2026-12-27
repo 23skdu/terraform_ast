@@ -119,7 +119,8 @@ flowchart TD
         COV_GATE -->|Yes| SMOKE["Fuzz Smoke Run (10s per target)"]
         SMOKE --> F_CMD["cmd/tfastdiff (FuzzCLI)"]
         SMOKE --> F_AST["pkg/ast (FuzzInspect, FuzzCheckTypeCompatibility, FuzzParseModernHCLBlocks, FuzzParseMovedLifecycleBackend...)"]
-        SMOKE --> F_DIFF["pkg/diff (FuzzCompare)"]
+        SMOKE --> F_DIFF["pkg/diff (FuzzCompare, FuzzCompareStreamContext)"]
+        SMOKE --> F_EXT["pkg/drift, crossplane, encryption, hooks, lock, modulegraph, visualize, webhook"]
         SMOKE --> F_GITOPS["pkg/gitops (FuzzParseGitSource, FuzzResolveSubDir)"]
         SMOKE --> F_PLAN["pkg/planner (FuzzAnalyzeUpgradePath)"]
         SMOKE --> F_POL["pkg/policy (FuzzPolicyDecode, FuzzParseRego)"]
@@ -135,7 +136,8 @@ flowchart TD
     end
 
     subgraph MERGE["5. Gate Verdict & CI Release"]
-        F_CMD --> PASS_ALL["All 31 Fuzz Targets Clean"]
+        F_CMD --> PASS_ALL["All 42 Fuzz Targets Clean"]
+        F_EXT --> PASS_ALL
         F_AST --> PASS_ALL
         F_DIFF --> PASS_ALL
         F_GITOPS --> PASS_ALL
@@ -168,7 +170,7 @@ flowchart TD
    - Evaluated atomically via `go test -covermode=atomic -coverprofile=... ./...`.
    - Rejects the build if a single statement across all packages remains uncovered.
 5. **Universal Fuzz Testing Across All Packages**:
-   - Executes fuzz testing across all 31 native Go fuzz targets spanning every package in the repository (`cmd/tfastdiff`, `pkg/ast`, `pkg/blastradius`, `pkg/codemod`, `pkg/diff`, `pkg/eval`, `pkg/gitops`, `pkg/lsp`, `pkg/planner`, `pkg/policy`, `pkg/recreation`, `pkg/registry`, `pkg/report`, `pkg/semverutil`, `pkg/wrapper`).
+   - Executes fuzz testing across all 42 native Go fuzz targets spanning every package in the repository (`cmd/tfastdiff`, `pkg/ast`, `pkg/blastradius`, `pkg/codemod`, `pkg/crossplane`, `pkg/diff`, `pkg/drift`, `pkg/encryption`, `pkg/eval`, `pkg/gitops`, `pkg/hooks`, `pkg/lock`, `pkg/lsp`, `pkg/modulegraph`, `pkg/planner`, `pkg/policy`, `pkg/recreation`, `pkg/registry`, `pkg/report`, `pkg/semverutil`, `pkg/visualize`, `pkg/webhook`, `pkg/wrapper`).
 
 6. **Pre-Commit Hook (`.pre-commit-hooks.yaml`)**:
    - Executes `tfastdiff --wrapper . --exit-code` on wrapper directories to catch backward-incompatible changes before code is staged or pushed.

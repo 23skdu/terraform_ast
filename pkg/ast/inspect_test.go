@@ -947,4 +947,20 @@ data "aws_region" "current" {}
 	)
 	require.Len(t, shifts, 1)
 	assert.Contains(t, shifts[0].Reason, "migrated via moved block")
+
+	// OpenTofu 1.7+ nested terraform { encryption { key_provider ... } } block
+	tofuDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(tofuDir, "main.tf"), []byte(`
+terraform {
+  encryption {
+    key_provider "pbkdf2" "default" {
+      passphrase = "test"
+    }
+  }
+}
+`), 0o600))
+	tofuInfo, err := Inspect(tofuDir)
+	require.NoError(t, err)
+	require.Len(t, tofuInfo.EncryptionBlocks, 1)
+	assert.Equal(t, "pbkdf2", tofuInfo.EncryptionBlocks[0].KeyProvider)
 }

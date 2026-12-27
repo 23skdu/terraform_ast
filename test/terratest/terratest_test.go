@@ -1054,3 +1054,52 @@ resource "terraform_data" "database" {
 	}
 	assert.True(t, foundReplacement, "Native Terraform plan JSON must confirm resource replacement (delete + create) on terraform_data.database")
 }
+
+// TestTerratest_SubcommandExitCodesAndAKSOracle verifies end-to-end AKS diff, --stream NDJSON,
+// version emission, and subcommand exit-code parity (0, 1, 2) on the compiled CLI binary.
+func TestTerratest_SubcommandExitCodesAndAKSOracle(t *testing.T) {
+	aksV1, err := filepath.Abs("../fixtures/upstream_aks_v1")
+	require.NoError(t, err)
+	aksV2, err := filepath.Abs("../fixtures/upstream_aks_v2")
+	require.NoError(t, err)
+
+	modV1, err := ast.Inspect(aksV1)
+	require.NoError(t, err)
+	modV2, err := ast.Inspect(aksV2)
+	require.NoError(t, err)
+
+	diffRep := diff.Compare(modV1, modV2, "v1.0.0", "v2.0.0")
+	assert.False(t, diffRep.CanSafelyUpdate)
+	assert.Equal(t, 5, diffRep.TotalBreaking)
+	assert.Equal(t, 1, diffRep.TotalWarnings)
+
+	// Compile tfastdiff into temp dir and verify version + --stream + subcommand exit codes.
+	binPath := filepath.Join(t.TempDir(), "tfastdiff")
+	repoRoot, err := filepath.Abs("../..")
+	require.NoError(t, err)
+	buildCmd := exec.Command("go", "build", "-o", binPath, "./cmd/tfastdiff")
+	buildCmd.Dir = repoRoot
+	buildOut, err := buildCmd.CombinedOutput()
+	require.NoError(t, err, "build failed: %s", string(buildOut))
+
+	verOut, err := exec.Command(binPath, "version").CombinedOutput()
+	require.NoError(t, err)
+	assert.Contains(t, string(verOut), "tfastdiff ")
+
+	// --stream on AKS v1 -> v2 with --exit-code must exit 1 and emit NDJSON ending in done.
+	streamCmd := exec.Command(binPath, "--old", aksV1, "--new", aksV2, "--stream", "--exit-code")
+	streamOut, err := streamCmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, 1, exitErr.ExitCode())
+	assert.Contains(t, string(streamOut), `"Kind":"breaking"`)
+	assert.Contains(t, string(streamOut), `"Kind":"done"`)
+
+	// Missing required args on subcommands must exit 2.
+	for _, sub := range []string{"crossplane", "claim"} {
+		err := exec.Command(binPath, sub).Run()
+		var subErr *exec.ExitError
+		require.ErrorAs(t, err, &subErr)
+		assert.Equal(t, 2, subErr.ExitCode(), "subcommand %s with missing args must exit 2", sub)
+	}
+}

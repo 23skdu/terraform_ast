@@ -674,6 +674,236 @@ class VerificationOracle:
             else:
                 print("FAILED")
 
+        # Case 7: OpenTofu Modern Constructs Oracle (encryption, removed destroy, check)
+        print("  Evaluating OpenTofu modern constructs (encryption, removed, check) ... ", end="", flush=True)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            old_dir = Path(tmpdir) / "tofu_v1"
+            new_dir = Path(tmpdir) / "tofu_v2"
+            old_dir.mkdir()
+            new_dir.mkdir()
+            (old_dir / "main.tf").write_text(
+                'terraform {\n'
+                '  encryption {\n'
+                '    key_provider "pbkdf2" "default" {\n'
+                '      passphrase = "test-passphrase-16ch"\n'
+                '    }\n'
+                '  }\n'
+                '}\n'
+                'check "health" {\n'
+                '  assert {\n'
+                '    condition     = true\n'
+                '    error_message = "healthy"\n'
+                '  }\n'
+                '}\n'
+                'variable "region" {\n'
+                '  type = string\n'
+                '}\n'
+            )
+            (new_dir / "main.tf").write_text(
+                'removed {\n'
+                '  from = aws_s3_bucket.legacy\n'
+                '  lifecycle {\n'
+                '    destroy = true\n'
+                '  }\n'
+                '}\n'
+                'check "health" {\n'
+                '  assert {\n'
+                '    condition     = var.region != ""\n'
+                '    error_message = "region required"\n'
+                '  }\n'
+                '}\n'
+                'variable "region" {\n'
+                '  type = string\n'
+                '}\n'
+            )
+            code, stdout, stderr = self.run_command(
+                ["--old", str(old_dir), "--new", str(new_dir), "--format", "json"]
+            )
+            self.record_assertion(suite, "opentofu_modern:exit_zero", code == 0, stderr)
+            try:
+                tofu_data = json.loads(stdout)
+                tofu_ok = True
+            except Exception:
+                tofu_ok = False
+                tofu_data = {}
+            self.record_assertion(suite, "opentofu_modern:json_valid", tofu_ok, stdout[:100])
+            if tofu_ok:
+                b_cats = {i.get("category") for i in tofu_data.get("breaking_changes", [])}
+                w_cats = {i.get("category") for i in tofu_data.get("warnings", [])}
+                self.record_assertion(
+                    suite,
+                    "opentofu_modern:breaking_RemovedDestroy",
+                    "RemovedDestroy" in b_cats,
+                    f"Missing RemovedDestroy in breaking_changes: {b_cats}",
+                )
+                self.record_assertion(
+                    suite,
+                    "opentofu_modern:breaking_Encryption",
+                    any("Encryption" in c for c in b_cats),
+                    f"Missing Encryption breaking change in: {b_cats}",
+                )
+                self.record_assertion(
+                    suite,
+                    "opentofu_modern:warning_CheckBlockModified",
+                    "CheckBlockModified" in w_cats,
+                    f"Missing CheckBlockModified in warnings: {w_cats}",
+                )
+                safety = self.audit_confidence_and_safety(suite, "opentofu_modern", tofu_data)
+                print(f"PASSED (Safety: {safety:.1f}%)")
+            else:
+                print("FAILED")
+
+        # Case 8: Multi-Hop Local Git Upgrade-Path Oracle (v1.0.0 -> v1.0.1 -> v1.1.0 -> v2.0.0)
+        print("  Evaluating Multi-Hop local Git --upgrade-path safe-harbor oracle ... ", end="", flush=True)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            repo_dir = Path(tmpdir) / "mod_repo"
+            repo_dir.mkdir()
+            git_env = {
+                **os.environ,
+                "GIT_AUTHOR_NAME": "Oracle",
+                "GIT_AUTHOR_EMAIL": "oracle@example.com",
+                "GIT_COMMITTER_NAME": "Oracle",
+                "GIT_COMMITTER_EMAIL": "oracle@example.com",
+            }
+
+            def git_run(gargs: List[str]) -> None:
+                subprocess.run(["git"] + gargs, cwd=str(repo_dir), env=git_env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+            git_run(["init"])
+            releases = [
+                ("v1.0.0", 'variable "a" {\n  type = string\n}\n'),
+                ("v1.0.1", 'variable "a" {\n  type        = string\n  description = "patched"\n}\n'),
+                ("v1.1.0", 'variable "a" {\n  type = string\n}\nvariable "opt" {\n  type    = string\n  default = "ok"\n}\n'),
+                ("v2.0.0", 'variable "b" {\n  type = string\n}\n'),
+            ]
+            for tag, content in releases:
+                (repo_dir / "main.tf").write_text(content)
+                git_run(["add", "main.tf"])
+                git_run(["commit", "-m", f"release {tag}"])
+                git_run(["tag", tag])
+
+            code, stdout, stderr = self.run_command(
+                [
+                    "--old", str(repo_dir),
+                    "--new", str(repo_dir),
+                    "--old-version", "v1.0.0",
+                    "--new-version", "v2.0.0",
+                    "--upgrade-path",
+                    "--format", "json",
+                ]
+            )
+            self.record_assertion(suite, "multihop_upgrade:exit_zero", code == 0, stderr)
+            try:
+                path_data = json.loads(stdout)
+                path_ok = True
+            except Exception:
+                path_ok = False
+                path_data = {}
+            self.record_assertion(suite, "multihop_upgrade:json_valid", path_ok, stdout[:100])
+            if path_ok:
+                self.record_assertion(
+                    suite,
+                    "multihop_upgrade:step_count",
+                    len(path_data.get("steps", [])) == 3,
+                    f"Expected 3 steps, got {len(path_data.get('steps', []))}",
+                )
+                self.record_assertion(
+                    suite,
+                    "multihop_upgrade:not_all_safe",
+                    path_data.get("can_safely_update_all") is False,
+                    f"Expected can_safely_update_all=False, got {path_data.get('can_safely_update_all')}",
+                )
+                self.record_assertion(
+                    suite,
+                    "multihop_upgrade:recommended_v1_1_0",
+                    path_data.get("recommended_version") == "v1.1.0",
+                    f"Expected recommended_version=v1.1.0, got {path_data.get('recommended_version')}",
+                )
+                ec_code, _, _ = self.run_command(
+                    [
+                        "--old", str(repo_dir),
+                        "--new", str(repo_dir),
+                        "--old-version", "v1.0.0",
+                        "--new-version", "v2.0.0",
+                        "--upgrade-path",
+                        "--exit-code",
+                    ]
+                )
+                self.record_assertion(
+                    suite,
+                    "multihop_upgrade:exit_code_1",
+                    ec_code == 1,
+                    f"Expected exit code 1 for breaking upgrade path, got {ec_code}",
+                )
+                print("PASSED")
+            else:
+                print("FAILED")
+
+        # Case 9: Subcommand Exit-Code Matrix (0 / 1 / 2) & NDJSON Streaming Oracle
+        print("  Evaluating Subcommand Exit-Code Matrix (drift, crossplane, claim, encrypt, stream) ... ", end="", flush=True)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            # drift: 0 (sync), 1 (drift), 2 (missing arg)
+            s_base = tmp / "state.json"
+            s_drift = tmp / "live_drift.json"
+            s_base.write_text('{"resources":[{"address":"r1","attributes":{"v":1}}]}')
+            s_drift.write_text('{"resources":[{"address":"r1","attributes":{"v":2}}]}')
+            c0, _, _ = self.run_command(["drift", "--state", str(s_base), "--live", str(s_base)])
+            c1, _, _ = self.run_command(["drift", "--state", str(s_base), "--live", str(s_drift)])
+            c2, _, _ = self.run_command(["drift", "--state", str(s_base)])
+            self.record_assertion(suite, "subcmd_drift:exit_0_1_2", (c0, c1, c2) == (0, 1, 2), f"got {(c0, c1, c2)}")
+
+            # crossplane: 0, 1, 2
+            cp1 = tmp / "cp1.yaml"
+            cp2 = tmp / "cp2.yaml"
+            cp1.write_text("apiVersion: apiextensions.crossplane.io/v1\nkind: Composition\nspec:\n  compositeTypeRef:\n    apiVersion: ex/v1\n    kind: XNet\n  resources: []\n")
+            cp2.write_text("apiVersion: apiextensions.crossplane.io/v1\nkind: Composition\nspec:\n  compositeTypeRef:\n    apiVersion: ex/v2\n    kind: XNet\n  resources: []\n")
+            c0, _, _ = self.run_command(["crossplane", str(cp1), str(cp1)])
+            c1, _, _ = self.run_command(["crossplane", str(cp1), str(cp2)])
+            c2, _, _ = self.run_command(["crossplane"])
+            self.record_assertion(suite, "subcmd_crossplane:exit_0_1_2", (c0, c1, c2) == (0, 1, 2), f"got {(c0, c1, c2)}")
+
+            # claim: 0, 1, 2
+            cl1 = tmp / "cl1.yaml"
+            cl2 = tmp / "cl2.yaml"
+            cl1.write_text("apiVersion: ex/v1\nkind: Claim\nspec:\n  compositeTypeRef:\n    apiVersion: ex/v1\n    kind: XNet\n  parameters:\n    size: small\n")
+            cl2.write_text("apiVersion: ex/v1\nkind: Claim\nspec:\n  compositeTypeRef:\n    apiVersion: ex/v1\n    kind: XNet\n  parameters:\n    size: large\n")
+            c0, _, _ = self.run_command(["claim", str(cl1), str(cl1)])
+            c1, _, _ = self.run_command(["claim", str(cl1), str(cl2)])
+            c2, _, _ = self.run_command(["claim"])
+            self.record_assertion(suite, "subcmd_claim:exit_0_1_2", (c0, c1, c2) == (0, 1, 2), f"got {(c0, c1, c2)}")
+
+            # encrypt / decrypt round-trip: 0 (ok), 1 (wrong password)
+            plain = tmp / "plain.txt"
+            enc_f = tmp / "out.enc"
+            dec_f = tmp / "out.dec"
+            plain.write_text("state-secret")
+            ce, _, _ = self.run_command(["encrypt", "--password", "pw1", str(plain), str(enc_f)])
+            cd_ok, _, _ = self.run_command(["decrypt", "--password", "pw1", str(enc_f), str(dec_f)])
+            cd_bad, _, _ = self.run_command(["decrypt", "--password", "wrong", str(enc_f), str(dec_f)])
+            self.record_assertion(
+                suite,
+                "subcmd_encrypt_decrypt:roundtrip",
+                ce == 0 and cd_ok == 0 and cd_bad == 1 and dec_f.read_text() == "state-secret",
+                f"codes={(ce, cd_ok, cd_bad)}",
+            )
+
+            # --stream NDJSON: 0 (safe), 1 (breaking)
+            cs0, out0, _ = self.run_command(
+                ["--old", "test/fixtures/upstream_gke_v1", "--new", "test/fixtures/upstream_gke_v1", "--stream", "--exit-code"]
+            )
+            cs1, out1, _ = self.run_command(
+                ["--old", "test/fixtures/upstream_gke_v1", "--new", "test/fixtures/upstream_gke_v2", "--stream", "--exit-code"]
+            )
+            lines1 = [json.loads(line) for line in out1.strip().splitlines() if line.strip()]
+            self.record_assertion(
+                suite,
+                "subcmd_stream:ndjson_and_exit_codes",
+                cs0 == 0 and cs1 == 1 and len(lines1) >= 2 and lines1[-1].get("Kind") == "done",
+                f"codes={(cs0, cs1)} events={len(lines1)}",
+            )
+            print("PASSED")
+
     # --------------------------------------------------------------------------
     # Oracle Suite 2: Upstream Git Module Upgrade Paths
     # --------------------------------------------------------------------------

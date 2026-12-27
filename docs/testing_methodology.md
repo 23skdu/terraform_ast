@@ -202,11 +202,20 @@ same targets can then be run as an open-ended campaign.
 | `FuzzFormatMovedBlocks` | `pkg/codemod` | Moved block formatter handles arbitrary address pairs producing valid HCL blocks |
 | `FuzzPreviewRemovedInputs` | `pkg/codemod` | Preview mode never mutates the wrapper |
 | `FuzzUnifiedReplacement` | `pkg/codemod` | Generated patches carry a valid unified diff header |
+| `FuzzLoadComposition` | `pkg/crossplane` | Composition YAML decoding rejects wrong kinds and self-compares with zero drift |
+| `FuzzLoadClaim` | `pkg/crossplane` | Claim YAML decoding rejects wrong kinds and self-compares with zero drift |
 | `FuzzCompare` | `pkg/diff` | AST module comparison preserves verdict soundness and confidence bounds |
+| `FuzzCompareStreamContext` | `pkg/diff` | Streaming diff matches batch `Compare` totals/verdict and stops cleanly on cancellation |
+| `FuzzLoadSnapshot` | `pkg/drift` | State snapshot loader rejects empty/duplicate addresses cleanly |
+| `FuzzCompareSnapshots` | `pkg/drift` | Snapshot diff is deterministic with zero identity drift |
+| `FuzzDecryptRoundTrip` | `pkg/encryption` | AES-GCM round-trip preserves plaintext and rejects tampered ciphertext |
 | `FuzzEvaluateExpression` | `pkg/eval` | Expression evaluation and function calls never panic on arbitrary inputs |
 | `FuzzParseGitSource` | `pkg/gitops` | Git module source normalizer never panics on malformed URLs or refs |
 | `FuzzResolveSubDir` | `pkg/gitops` | Subdirectory resolution never escapes repository boundaries |
+| `FuzzRunPhase` | `pkg/hooks` | Phase filtering runs only matching hooks and rejects empty commands |
+| `FuzzReadInfo` | `pkg/lock` | Lock metadata reader safely parses or rejects arbitrary bytes |
 | `FuzzLSPServe` | `pkg/lsp` | JSON-RPC LSP protocol daemon handles arbitrary framing without memory corruption |
+| `FuzzTopologicalOrder` | `pkg/modulegraph` | Acyclic dependency orders place every dependency strictly before its dependents |
 | `FuzzAnalyzeUpgradePath` | `pkg/planner` | Upgrade path planning preserves contiguous safe harbor version bounds |
 | `FuzzPolicyDecode` | `pkg/policy` | JSON policy unmarshaling never crashes on malformed policy schemas |
 | `FuzzParseRego` | `pkg/policy` | Rego parser handles arbitrary rules with fail-closed security |
@@ -219,6 +228,8 @@ same targets can then be run as an open-ended campaign.
 | `FuzzDetermineBumpType` | `pkg/semverutil` | Bump classification matches semver ordering |
 | `FuzzSort` | `pkg/semverutil` | Sorting preserves every element |
 | `FuzzParseConstraintRange` | `pkg/semverutil` | Constraint range parser handles arbitrary version constraint strings without panic |
+| `FuzzRenderTransition` | `pkg/visualize` | Transition SVG renderer always emits well-formed XML |
+| `FuzzNotifyPayload` | `pkg/webhook` | Webhook payload marshaling round-trips valid JSON cleanly |
 | `FuzzAnalyzeWrapper` | `pkg/wrapper` | Wrapper analysis preserves safety equivalence theorem TotalBreaking == 0 <=> Safe |
 
 Run one target as a campaign:
