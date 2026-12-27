@@ -2143,6 +2143,21 @@ func TestExecute_DriftStateMode(t *testing.T) {
 	assert.Equal(t, 1, code)
 	assert.Contains(t, stderr.String(), "read snapshot")
 
+	// --save-live success and write-error paths.
+	savedPath := filepath.Join(dir, "saved_live.json")
+	stdout.Reset()
+	stderr.Reset()
+	code = Execute([]string{"drift", "--state", baselinePath, "--live", inSyncLive, "--save-live", savedPath}, &stdout, &stderr)
+	assert.Equal(t, 0, code)
+	_, statErr := os.Stat(savedPath)
+	assert.NoError(t, statErr)
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Execute([]string{"drift", "--state", baselinePath, "--live", inSyncLive, "--save-live", dir}, &stdout, &stderr)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr.String(), "Error saving live snapshot")
+
 	stdout.Reset()
 	stderr.Reset()
 	code = Execute([]string{"drift", "--state", baselinePath, "--live", filepath.Join(dir, "missing.json")}, &stdout, &stderr)
@@ -2656,6 +2671,12 @@ func TestExecute_LockFile(t *testing.T) {
 	code = Execute([]string{"--old", dir1, "--new", dir2, "--lock-file", lockPath + ".2"}, &stdout, &stderr)
 	assert.Equal(t, 2, code)
 	assert.Contains(t, stderr.String(), "Error acquiring lock")
+
+	// Unreadable/directory lock path where ReadInfo also fails.
+	stderr.Reset()
+	code = Execute([]string{"--old", dir1, "--new", dir2, "--lock-file", dir1}, &stdout, &stderr)
+	assert.Equal(t, 2, code)
+	assert.Contains(t, stderr.String(), "Error acquiring lock")
 }
 
 func TestExecute_LockTimeoutWaitsForHolder(t *testing.T) {
@@ -2919,6 +2940,60 @@ func TestExecute_StreamDiff(t *testing.T) {
 	assert.Contains(t, badErr.String(), "Error writing output")
 }
 
+func TestExecute_NilRegistryWrapperCompareAndBlastRadius(t *testing.T) {
+	dir := t.TempDir()
+	upDir := filepath.Join(dir, "upstream")
+	wrapDir := filepath.Join(dir, "wrapper")
+	envDir := filepath.Join(dir, "env")
+	require.NoError(t, os.MkdirAll(upDir, 0750))
+	require.NoError(t, os.MkdirAll(wrapDir, 0750))
+	require.NoError(t, os.MkdirAll(envDir, 0750))
+
+	require.NoError(t, os.WriteFile(filepath.Join(upDir, "main.tf"), []byte(`variable "region" { type = string }`), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(wrapDir, "main.tf"), []byte(`
+variable "region" { type = string }
+module "up" {
+  source = "../upstream"
+  region = var.region
+}
+`), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(envDir, "main.tf"), []byte(`
+module "app" {
+  source = "../wrapper"
+  region = "us-east-1"
+}
+`), 0600))
+
+	var stdout, stderr bytes.Buffer
+	// Wrapper mode with --check-recreation=false (dynamicRegistry == nil) + --blast-radius (limit == 0) -> ScanDirectory
+	code := Execute([]string{"--wrapper", wrapDir, "--upstream", upDir, "--check-recreation=false", "--blast-radius", envDir, "--format", "json"}, &stdout, &stderr)
+	assert.Equal(t, 0, code, stderr.String())
+
+	// Wrapper mode with --check-recreation=true (dynamicRegistry != nil) + --blast-radius (limit == 0) -> ScanDirectoryWithRegistry
+	stdout.Reset()
+	stderr.Reset()
+	code = Execute([]string{"--wrapper", wrapDir, "--upstream", upDir, "--blast-radius", envDir, "--format", "json"}, &stdout, &stderr)
+	assert.Equal(t, 0, code, stderr.String())
+
+	// Wrapper mode with --limit 1 -> ScanDirectoryWithTaintAndOptions
+	stdout.Reset()
+	stderr.Reset()
+	code = Execute([]string{"--wrapper", wrapDir, "--upstream", upDir, "--blast-radius", envDir, "--limit", "1", "--format", "json"}, &stdout, &stderr)
+	assert.Equal(t, 0, code, stderr.String())
+
+	// Same with --taint to hit ScanDirectoryWithTaint when limit == 0
+	stdout.Reset()
+	stderr.Reset()
+	code = Execute([]string{"--wrapper", wrapDir, "--upstream", upDir, "--blast-radius", envDir, "--taint", "region", "--format", "json"}, &stdout, &stderr)
+	assert.Equal(t, 0, code, stderr.String())
+
+	// Compare mode without required_providers (dynamicRegistry == nil)
+	stdout.Reset()
+	stderr.Reset()
+	code = Execute([]string{"--old", upDir, "--new", upDir, "--format", "json"}, &stdout, &stderr)
+	assert.Equal(t, 0, code, stderr.String())
+}
+
 func TestExecute_ClaimCommand(t *testing.T) {
 	dir := t.TempDir()
 	oldClaim := filepath.Join(dir, "old.yaml")
@@ -3050,11 +3125,31 @@ spec:
 	assert.Equal(t, 0, code, stderr.String())
 	assert.Contains(t, stdout.String(), "IN SYNC")
 
-	// Usage
+	// Usage & bad flag
 	stdout.Reset()
 	stderr.Reset()
 	code = Execute([]string{"crossplane"}, &stdout, &stderr)
 	assert.Equal(t, 2, code)
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Execute([]string{"crossplane", "--bad-flag"}, &stdout, &stderr)
+	assert.Equal(t, 2, code)
+
+	// --save success and error paths
+	savedComp := filepath.Join(dir, "saved.yaml")
+	stdout.Reset()
+	stderr.Reset()
+	code = Execute([]string{"crossplane", "--save", savedComp, oldPath, newPath}, &stdout, &stderr)
+	assert.Equal(t, 0, code)
+	_, statErr := os.Stat(savedComp)
+	assert.NoError(t, statErr)
+
+	stdout.Reset()
+	stderr.Reset()
+	code = Execute([]string{"crossplane", "--save", dir, oldPath, newPath}, &stdout, &stderr)
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr.String(), "Error saving composition")
 
 	// Load errors
 	stdout.Reset()

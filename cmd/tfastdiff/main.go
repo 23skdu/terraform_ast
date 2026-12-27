@@ -135,9 +135,8 @@ func runSubcommandWithControls(args []string, stdout, stderr io.Writer, run func
 		}
 	}
 	if controls.lockFile != "" {
-		held, err := lock.AcquireWithTimeout(controls.lockFile, controls.lockTimeout)
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "Error acquiring lock: %v\n", err)
+		held, ok := acquireRunLock(controls.lockFile, controls.lockTimeout, stderr)
+		if !ok {
 			return 2
 		}
 		defer func() { _ = held.Release() }()
@@ -467,9 +466,8 @@ func Execute(args []string, stdout, stderr io.Writer) int {
 	webhook.SetDefaultTimeout(webhookTimeout)
 
 	if lockFile != "" {
-		l, err := lock.AcquireWithTimeout(lockFile, lockTimeout)
-		if err != nil {
-			_, _ = fmt.Fprintf(stderr, "Error acquiring lock: %v\n", err)
+		l, ok := acquireRunLock(lockFile, lockTimeout, stderr)
+		if !ok {
 			return 2
 		}
 		defer func() { _ = l.Release() }()
@@ -1000,8 +998,15 @@ func runWrapperMode(ctx context.Context, registryTimeout time.Duration, wrapperP
 		vlog("Scanning downstream consumers in %s", blastRadiusDir)
 		var blastReport *blastradius.BlastRadiusReport
 		var err error
-		if taintReport == nil {
-			blastReport, err = blastradius.ScanDirectoryWithOptions(blastRadiusDir, wrapperPath, wInfo, res, dynamicRegistry, blastradius.ScanOptions{Limit: blastRadiusLimit})
+		if blastRadiusLimit == 0 {
+			switch {
+			case taintReport != nil:
+				blastReport, err = blastradius.ScanDirectoryWithTaint(blastRadiusDir, wrapperPath, wInfo, res, dynamicRegistry, taintReport)
+			case dynamicRegistry != nil:
+				blastReport, err = blastradius.ScanDirectoryWithRegistry(blastRadiusDir, wrapperPath, wInfo, res, dynamicRegistry)
+			default:
+				blastReport, err = blastradius.ScanDirectory(blastRadiusDir, wrapperPath, wInfo, res)
+			}
 		} else {
 			blastReport, err = blastradius.ScanDirectoryWithTaintAndOptions(blastRadiusDir, wrapperPath, wInfo, res, dynamicRegistry, taintReport, blastradius.ScanOptions{Limit: blastRadiusLimit})
 		}
@@ -1750,11 +1755,33 @@ func runDecryptCommand(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func acquireRunLock(path string, timeout time.Duration, stderr io.Writer) (*lock.Lock, bool) {
+	var (
+		held *lock.Lock
+		err  error
+	)
+	if timeout <= 0 {
+		held, err = lock.Acquire(path)
+	} else {
+		held, err = lock.AcquireWithTimeout(path, timeout)
+	}
+	if err != nil {
+		if info, infoErr := lock.ReadInfo(path); infoErr == nil {
+			_, _ = fmt.Fprintf(stderr, "Error acquiring lock: %v (held by pid %d on %s)\n", err, info.PID, info.Host)
+		} else {
+			_, _ = fmt.Fprintf(stderr, "Error acquiring lock: %v\n", err)
+		}
+		return nil, false
+	}
+	return held, true
+}
+
 func runDriftCommand(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("drift", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	statePath := fs.String("state", "", "Path to a recorded baseline state snapshot JSON")
 	livePath := fs.String("live", "", "Path to a recorded live state snapshot JSON")
+	saveLivePath := fs.String("save-live", "", "Optional path to save the validated live snapshot JSON")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -1773,6 +1800,12 @@ func runDriftCommand(args []string, stdout, stderr io.Writer) int {
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)
 			return 1
+		}
+		if *saveLivePath != "" {
+			if err := drift.SaveSnapshot(*saveLivePath, live); err != nil {
+				_, _ = fmt.Fprintf(stderr, "Error saving live snapshot: %v\n", err)
+				return 1
+			}
 		}
 		report := drift.CompareSnapshots(baseline, live)
 		enc, _ := json.MarshalIndent(report, "", "  ")
@@ -1814,19 +1847,32 @@ func runDriftCommand(args []string, stdout, stderr io.Writer) int {
 }
 
 func runCrossplaneCommand(args []string, stdout, stderr io.Writer) int {
-	if len(args) < 2 {
-		_, _ = fmt.Fprintln(stderr, "Usage: tfastdiff crossplane <old-composition.yaml> <new-composition.yaml>")
+	fs := flag.NewFlagSet("crossplane", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	savePath := fs.String("save", "", "Optional path to save the parsed new composition YAML")
+	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	oldComp, err := crossplane.Load(args[0])
+	pos := fs.Args()
+	if len(pos) < 2 {
+		_, _ = fmt.Fprintln(stderr, "Usage: tfastdiff crossplane [--save <out.yaml>] <old-composition.yaml> <new-composition.yaml>")
+		return 2
+	}
+	oldComp, err := crossplane.Load(pos[0])
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "Error loading old composition: %v\n", err)
 		return 1
 	}
-	newComp, err := crossplane.Load(args[1])
+	newComp, err := crossplane.Load(pos[1])
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "Error loading new composition: %v\n", err)
 		return 1
+	}
+	if *savePath != "" {
+		if err := crossplane.Save(*savePath, newComp); err != nil {
+			_, _ = fmt.Fprintf(stderr, "Error saving composition: %v\n", err)
+			return 1
+		}
 	}
 	result := crossplane.Compare(oldComp, newComp)
 	enc, _ := json.MarshalIndent(result, "", "  ")
