@@ -50,6 +50,7 @@ go build -o bin/tfastdiff cmd/tfastdiff/main.go
 ```
 
 ### Library
+
 Import individual packages from the module path:
 
 ```bash
